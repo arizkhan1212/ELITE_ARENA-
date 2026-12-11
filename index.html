@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ELITE ARENA</title>
+<meta name="theme-color" content="#0b0b0d">
+<meta name="description" content="ELITE ARENA - Compete. Conquer. Dominate.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand"><span class="crown">♛</span><span><b>ELITE ARENA</b><small>COMPETE. CONQUER. DOMINATE.</small></span></a>
+  <span id="adminPill" class="pill hidden">ADMIN</span>
+</header>
+<main id="app"><div class="loading">Loading…</div></main>
+<nav class="bottom" id="nav">
+  <a href="#/" data-nav="home"><i>⌂</i>Home</a>
+  <a href="#/tournaments" data-nav="tournaments"><i>🏆</i>Tournaments</a>
+  <a href="#/history" data-nav="history"><i>📜</i>History</a>
+  <a href="#/admin" data-nav="admin" id="navAdmin"><i>🔑</i>Admin</a>
+</nav>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
