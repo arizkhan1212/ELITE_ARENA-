@@ -1,0 +1,49 @@
+// Pure helpers (koi Firebase nahi). Badminton ke rules yahin hain.
+export const POINTS_TO_WIN = 21;
+
+// events: [{ side: 'A'|'B', pid, kind: 'won'|'err' }]
+export function scoreOf(events = []) {
+  let A = 0, B = 0;
+  for (const e of events) { if (e.side === 'A') A++; else B++; }
+  return { A, B };
+}
+
+// Khiladi kis side (A ya B) me hai
+export function sideOfPid(m, t, pid) {
+  if (!t || !pid) return null;
+  const ta = (t.teams || []).find(x => x.id === m.aId);
+  const tb = (t.teams || []).find(x => x.id === m.bId);
+  if ((ta?.playerIds || []).includes(pid)) return 'A';
+  if ((tb?.playerIds || []).includes(pid)) return 'B';
+  return null;
+}
+
+// 'won' = khiladi ne khud point jeeta (uski side ko point)
+// 'err' = khiladi se galti hui (point ulte side ko, lekin credit khiladi ko)
+export function applyPoint(events, side, pid, kind) {
+  const evSide = kind === 'won' ? side : (side === 'A' ? 'B' : 'A');
+  return [...events, { side: evSide, pid, kind }];
+}
+
+export function playerStats(pid, matches, tours) {
+  const tot = { m: 0, w: 0, l: 0, pts: 0, won: 0, err: 0 };
+  const rows = {};
+  const byId = {};
+  for (const t of tours) byId[t.id] = t;
+  for (const m of matches) {
+    if (m.status !== 'completed' || !Array.isArray(m.events)) continue;
+    const t = byId[m.tid];
+    if (!t) continue;
+    const side = sideOfPid(m, t, pid);
+    if (!side) continue;
+    const r = rows[m.tid] || (rows[m.tid] = { tid: m.tid, name: t.name, m: 0, w: 0, l: 0, pts: 0, won: 0, err: 0 });
+    r.m++; tot.m++;
+    if (m.winner === side) { r.w++; tot.w++; } else { r.l++; tot.l++; }
+    for (const e of m.events) {
+      if (e.pid !== pid) continue;
+      r.pts++; tot.pts++;
+      if (e.kind === 'won') { r.won++; tot.won++; } else { r.err++; tot.err++; }
+    }
+  }
+  return { tot, rows: Object.values(rows) };
+}

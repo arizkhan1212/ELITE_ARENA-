@@ -2,6 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { POINTS_TO_WIN, scoreOf, sideOfPid, applyPoint, playerStats } from "./stats.js";
 
 const $app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,8 +11,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 if (firebaseConfig.apiKey.startsWith('PASTE')) {
-  $app.innerHTML = `<div class="setup"><h2 style="margin-top:0">Firebase config baaki hai</h2>
-  <p><b>firebase-config.js</b> file kholiye aur Firebase Console se apni web app ki config values paste kijiye. Poore steps <b>SETUP-HINGLISH.md</b> me likhe hain.</p></div>`;
+  $app.innerHTML = `<div class="setup"><h2 style="margin-top:0">Firebase config baaki hai</h2><p><b>firebase-config.js</b> file me values paste kijiye. Steps <b>SETUP-HINGLISH.md</b> me hain.</p></div>`;
   throw new Error('Firebase config missing');
 }
 
@@ -25,14 +25,21 @@ const DEFAULT_SPORTS = [
   { id: 'volleyball', name: 'Volleyball', icon: '🏐' }
 ];
 
-const S = { user: null, admin: false, customSports: [], tournaments: [], live: [], matches: [], matchesTid: null, tab: 'matches', filter: 'all', loaded: false };
+const S = { user: null, admin: false, customSports: [], tournaments: [], players: [], matches: [], tab: 'matches', filter: 'all', loaded: false, pLoaded: false, mLoaded: false };
 
 /* ---------- helpers ---------- */
 const sports = () => [...DEFAULT_SPORTS, ...S.customSports.filter(c => !DEFAULT_SPORTS.some(d => d.id === c.id))];
 const sportOf = id => sports().find(s => s.id === id) || { id, name: id || 'Sport', icon: '🏅' };
 const tById = id => S.tournaments.find(t => t.id === id);
+const pById = id => S.players.find(p => p.id === id);
+const pName = id => pById(id)?.name || '—';
+const matchById = id => S.matches.find(m => m.id === id);
+const tm = t => S.matches.filter(m => m.tid === t.id).sort((a, b) => (a.roundNo || 0) - (b.roundNo || 0) || (a.created || 0) - (b.created || 0));
+const isBad = t => t?.sport === 'badminton';
+const usesPoints = t => isBad(t) && (t.teams || []).some(x => (x.playerIds || []).length);
 const teamName = (t, id) => (t?.teams || []).find(x => x.id === id)?.name || '—';
 const fmtWhen = w => { if (!w) return ''; const d = new Date(w); return isNaN(d) ? esc(w) : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
+const av = (p, cls = 'av') => p?.photo ? `<img class="${cls}" src="${p.photo}" alt="">` : `<span class="${cls} av-ph">${esc((p?.name || '?').charAt(0).toUpperCase())}</span>`;
 
 function toast(msg, err) {
   const el = document.getElementById('toast');
@@ -67,6 +74,21 @@ function standings(t, ms) {
 }
 const autoWinner = (a, b) => a > b ? 'A' : b > a ? 'B' : 'D';
 
+function compressImg(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, 200 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => rej(new Error('Photo load nahi hui'));
+    img.src = url;
+  });
+}
+
 /* ---------- live subscriptions ---------- */
 const onErr = e => fail(e);
 onSnapshot(collection(db, 'sports'), s => { S.customSports = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr);
@@ -74,18 +96,17 @@ onSnapshot(collection(db, 'tournaments'), s => {
   S.tournaments = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.created || 0) - (a.created || 0));
   S.loaded = true; render();
 }, onErr);
-onSnapshot(query(collection(db, 'matches'), where('status', '==', 'live')), s => { S.live = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr);
-
-let unsubM = null;
-function watchMatches(tid) {
-  if (S.matchesTid === tid) return;
-  if (unsubM) unsubM();
-  S.matchesTid = tid; S.matches = []; unsubM = null;
-  if (!tid) return;
-  unsubM = onSnapshot(query(collection(db, 'matches'), where('tid', '==', tid)), s => {
-    S.matches = s.docs.map(d => ({ id: d.id, ...d.data() })); render();
-  }, onErr);
-}
+onSnapshot(collection(db, 'players'), s => {
+  S.players = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  S.pLoaded = true; render();
+}, onErr);
+onSnapshot(collection(db, 'matches'), s => {
+  S.matches = s.docs.map(d => ({ id: d.id, ...d.data() })); S.mLoaded = true; render();
+  // admin jab match live kare, to upcoming tournament apne aap live ho jaye
+  if (S.admin) S.matches.filter(m => m.status === 'live').forEach(m => {
+    const t = tById(m.tid); if (t && t.status === 'upcoming') updateDoc(doc(db, 'tournaments', t.id), { status: 'live' }).catch(() => {});
+  });
+}, onErr);
 
 onAuthStateChanged(auth, async u => {
   S.user = u; S.admin = false;
@@ -95,11 +116,25 @@ onAuthStateChanged(auth, async u => {
 });
 
 /* ---------- views ---------- */
+function pointPad(t, m) {
+  const side = tid => {
+    const team = (t.teams || []).find(x => x.id === tid);
+    return `<div class="sd-h">${esc(team?.name || '—')}</div>` + (team?.playerIds || []).map(pid =>
+      `<div class="prow"><span class="pname">${av(pById(pid), 'av-s')}${esc(pName(pid))}</span>
+       <span class="pbtns"><button class="sm gold" data-act="pt" data-id="${m.id}" data-pid="${pid}" data-kind="won">✚ Point jeeta</button>
+       <button class="sm danger" data-act="pt" data-id="${m.id}" data-pid="${pid}" data-kind="err">✖ Galti</button></span></div>`).join('');
+  };
+  return `<div class="pad"><div class="hint">Jisne point jeeta, uske naam ka ✚ dabayein. Jisse galti hui, uske naam ka ✖ dabayein.</div>
+    ${side(m.aId)}${side(m.bId)}
+    <div class="row"><button class="sm" data-act="undo" data-id="${m.id}">↶ Last point undo</button></div></div>`;
+}
+
 function matchCard(t, m, showTour) {
-  const A = teamName(t, m.aId), B = teamName(t, m.bId), done = m.status === 'completed';
-  const ad = S.admin ? `<div class="row">
-    ${m.status !== 'completed' ? `<span class="plus">${['a', 'b'].map(sd => `<button data-act="score" data-id="${m.id}" data-side="${sd}" data-d="-1">−</button><button data-act="score" data-id="${m.id}" data-side="${sd}" data-d="1">+</button>`).join('<span style="width:8px"></span>')}</span>` : ''}
-    ${m.status === 'scheduled' ? `<button class="sm gold" data-act="mstatus" data-id="${m.id}" data-v="live">▶ Start Live</button>` : ''}
+  const A = teamName(t, m.aId), B = teamName(t, m.bId), done = m.status === 'completed', bad = usesPoints(t);
+  const plus = !bad && !done ? `<span class="plus">${['a', 'b'].map(sd => `<button data-act="score" data-id="${m.id}" data-side="${sd}" data-d="-1">−</button><button data-act="score" data-id="${m.id}" data-side="${sd}" data-d="1">+</button>`).join('<span style="width:8px"></span>')}</span>` : '';
+  const pad = S.admin && bad && !done ? pointPad(t, m) : '';
+  const ad = S.admin ? `<div class="row">${plus}
+    ${!bad && m.status === 'scheduled' ? `<button class="sm gold" data-act="mstatus" data-id="${m.id}" data-v="live">▶ Start Live</button>` : ''}
     ${m.status === 'live' ? `<button class="sm gold" data-act="mstatus" data-id="${m.id}" data-v="completed">✔ Finish</button>` : ''}
     ${done ? `<button class="sm" data-act="mstatus" data-id="${m.id}" data-v="live">Reopen</button>` : ''}
     <button class="sm" data-act="editMatch" data-id="${m.id}">Edit</button>
@@ -108,7 +143,7 @@ function matchCard(t, m, showTour) {
     <div class="bar"><span class="sub">${showTour ? esc(t.name) + ' · ' : ''}${esc(m.round || '')}</span><span class="badge ${m.status}">${m.status === 'live' ? '● LIVE' : m.status}</span></div>
     <div class="scoreline"><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${esc(A)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${esc(B)}</div></div>
     ${m.detail ? `<div class="detail">${esc(m.detail)}</div>` : ''}
-    ${m.when ? `<div class="detail">${fmtWhen(m.when)}</div>` : ''}${ad}</div>`;
+    ${m.when ? `<div class="detail">${fmtWhen(m.when)}</div>` : ''}${pad}${ad}</div>`;
 }
 
 function tourCard(t) {
@@ -119,12 +154,13 @@ function tourCard(t) {
 }
 
 function viewHome() {
-  const live = S.live.map(m => { const t = tById(m.tid); return t ? matchCard(t, m, true) : ''; }).join('');
+  const live = S.matches.filter(m => m.status === 'live').map(m => { const t = tById(m.tid); return t ? matchCard(t, m, true) : ''; }).join('');
   const recent = S.tournaments.slice(0, 5).map(tourCard).join('');
   return `<div class="hero"><h1>ELITE ARENA</h1><p>COMPETE. CONQUER. DOMINATE.</p></div>
   <h2>● Live Matches</h2>${live || '<div class="card empty">Abhi koi match live nahi hai</div>'}
   <h2>Sports</h2><div class="sportgrid">${sports().map(s => `<a class="sport" href="#/tournaments" data-act="pickSport" data-id="${s.id}"><span class="ic">${s.icon}</span><span>${esc(s.name)}</span><small>${S.tournaments.filter(t => t.sport === s.id).length} tournaments</small></a>`).join('')}</div>
   ${S.admin ? `<div class="row"><button data-act="newSport">+ Naya Sport</button></div>` : ''}
+  <h2>Players</h2><a class="card trow" href="#/players"><div><div class="nm">👥 Players & Profiles</div><div class="sub">Player stats, photo aur tournament-wise record</div></div></a>
   <h2>Recent Tournaments</h2>${S.loaded ? (recent || '<div class="card empty">Abhi koi tournament nahi hai</div>') : '<div class="loading">Loading…</div>'}`;
 }
 
@@ -143,9 +179,7 @@ function viewList(completed) {
 function viewTournament(id) {
   const t = tById(id);
   if (!t) return S.loaded ? '<div class="card empty">Tournament nahi mila</div>' : '<div class="loading">Loading…</div>';
-  watchMatches(id);
-  const sp = sportOf(t.sport);
-  const ms = [...S.matches].sort((a, b) => (a.roundNo || 0) - (b.roundNo || 0) || (a.created || 0) - (b.created || 0));
+  const sp = sportOf(t.sport), ms = tm(t), bad = usesPoints(t);
   const head = `<div class="bar" style="margin-top:8px"><div><h2 style="margin:6px 0">${sp.icon} ${esc(t.name)}</h2><div class="sub">${esc(sp.name)} · Win ${t.ptsWin ?? 2} / Draw ${t.ptsDraw ?? 1} / Loss ${t.ptsLoss ?? 0} pts</div></div><span class="badge ${t.status}">${t.status}</span></div>
   ${t.status === 'completed' ? `<div class="card gold champ"><div class="tr">🏆</div><div class="sub">CHAMPION</div><h3>${esc(t.championName || '')}</h3></div>` : ''}
   ${S.admin ? `<div class="row">${t.status !== 'completed' ? `<button class="sm gold" data-act="finishTour">🏆 Tournament Complete</button>` : `<button class="sm" data-act="reopenTour">Reopen</button>`}<button class="sm" data-act="editTour">Edit Info</button><button class="sm danger" data-act="delTour">Delete</button></div>` : ''}
@@ -160,14 +194,53 @@ function viewTournament(id) {
       ${rows.map((r, i) => `<tr class="${i === 0 ? 'first' : ''}"><td class="l">${i + 1}. ${esc(r.name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.f - r.a}</td><td class="pts">${r.pts}</td></tr>`).join('') || '<tr><td colspan="7">Teams add kijiye</td></tr>'}</table></div>
       <div class="note">Table sirf completed matches se bana hai. Sab kuch automatic calculate hota hai.</div>`;
   } else {
-    body = (S.admin ? `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="newTeam">+ Team / Player</button></div>` : '') +
-      ((t.teams || []).map(x => `<div class="card trow"><div><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.players || '')}</div></div>${S.admin ? `<span class="row" style="margin:0"><button class="sm" data-act="editTeam" data-id="${x.id}">Edit</button><button class="sm danger" data-act="delTeam" data-id="${x.id}">✕</button></span>` : ''}</div>`).join('') || '<div class="card empty">Koi team nahi</div>');
+    body = (S.admin && !bad ? `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="newTeam">+ Team / Player</button></div>` : '') +
+      (bad ? '<div class="note">Badminton ki teams registered players se bani hain (👥 Players).</div>' : '') +
+      ((t.teams || []).map(x => `<div class="card trow"><div><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.players || '')}</div></div>${S.admin && !bad ? `<span class="row" style="margin:0"><button class="sm" data-act="editTeam" data-id="${x.id}">Edit</button><button class="sm danger" data-act="delTeam" data-id="${x.id}">✕</button></span>` : ''}</div>`).join('') || '<div class="card empty">Koi team nahi</div>');
   }
   return head + body;
 }
 
+function viewPlayers() {
+  const list = S.players.map(p => {
+    const s = playerStats(p.id, S.matches, S.tournaments).tot;
+    return `<a class="card trow" href="#/p/${p.id}"><div class="pl">${av(p)}<div><div class="nm">${esc(p.name)}</div><div class="sub">${s.m} match · ${s.w} jeet · ${s.l} haar · ${s.pts} pts</div></div></div></a>`;
+  }).join('');
+  return `<div class="bar" style="margin-top:8px"><h2 style="margin:8px 0">👥 Players</h2>${S.admin ? `<button class="gold sm" data-act="newPlayer">+ Naya Player</button>` : ''}</div>
+    ${S.pLoaded ? (list || '<div class="card empty">Abhi koi player nahi. Admin naya player add kare.</div>') : '<div class="loading">Loading…</div>'}`;
+}
+
+function viewProfile(id) {
+  const p = pById(id);
+  if (!p) return S.pLoaded ? '<div class="card empty">Player nahi mila</div>' : '<div class="loading">Loading…</div>';
+  const st = playerStats(id, S.matches, S.tournaments), tot = st.tot;
+  const pct = tot.m ? Math.round(tot.w / tot.m * 100) : 0;
+  const recent = S.matches.filter(m => m.status === 'completed' && tById(m.tid) && sideOfPid(m, tById(m.tid), id))
+    .sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 10);
+  return `<div class="pprof">${av(p, 'av av-big')}<h2 style="margin:4px 0">${esc(p.name)}</h2>
+    ${S.admin ? `<div class="row"><button class="sm" data-act="editPlayer" data-id="${id}">Edit</button><button class="sm danger" data-act="delPlayer" data-id="${id}">Delete</button></div>` : ''}</div>
+    <div class="statgrid">
+      <div class="stat"><b>${tot.m}</b><small>Matches</small></div>
+      <div class="stat"><b>${tot.w}</b><small>Jeet</small></div>
+      <div class="stat"><b>${tot.l}</b><small>Haar</small></div>
+      <div class="stat"><b>${pct}%</b><small>Win %</small></div>
+      <div class="stat"><b>${tot.pts}</b><small>Total Points</small></div>
+      <div class="stat"><b>${tot.won}</b><small>Point Jeete</small></div>
+      <div class="stat"><b>${tot.err}</b><small>Galti ke Pts</small></div>
+    </div>
+    <h2>Tournament-wise</h2>
+    ${st.rows.length ? `<div class="card"><table><tr><th class="l">TOURNAMENT</th><th>M</th><th>W</th><th>L</th><th>PTS</th></tr>
+      ${st.rows.map(r => `<tr><td class="l">${esc(r.name)}</td><td>${r.m}</td><td>${r.w}</td><td>${r.l}</td><td class="pts">${r.pts}</td></tr>`).join('')}</table></div>` : '<div class="card empty">Abhi koi completed match nahi</div>'}
+    <h2>Recent Matches</h2>
+    ${recent.map(m => {
+      const t = tById(m.tid), side = sideOfPid(m, t, id), opp = side === 'A' ? m.bId : m.aId;
+      const mine = side === 'A' ? m.aScore : m.bScore, theirs = side === 'A' ? m.bScore : m.aScore;
+      return `<div class="card trow"><div><div class="nm">vs ${esc(teamName(t, opp))}</div><div class="sub">${esc(t.name)} · ${mine} – ${theirs}</div></div><span class="badge ${m.winner === side ? 'completed' : 'upcoming'}">${m.winner === side ? 'Jeet' : 'Haar'}</span></div>`;
+    }).join('') || ''}`;
+}
+
 function viewAdmin() {
-  if (S.admin) return `<div class="card gold" style="margin-top:14px"><h3>Admin Mode ON</h3><p class="note">${esc(S.user?.email || '')}<br>Aap tournaments create, scores update aur history manage kar sakte hain.</p><button data-act="logout">Logout</button></div>`;
+  if (S.admin) return `<div class="card gold" style="margin-top:14px"><h3>Admin Mode ON</h3><p class="note">${esc(S.user?.email || '')}<br>Aap tournaments, players, scores aur history manage kar sakte hain.</p><button data-act="logout">Logout</button></div>`;
   if (S.user) return `<div class="card" style="margin-top:14px"><h3>Admin nahi hai</h3><p class="note">${esc(S.user.email)} login hai, par Firestore me <b>admins</b> collection me iska UID nahi hai. SETUP guide ka step 3 dekhiye.</p><button data-act="logout">Logout</button></div>`;
   return `<div class="card" style="margin-top:14px"><h3>Admin Login</h3><form data-form="login"><label>Email</label><input name="email" type="email" required autocomplete="username"><label>Password</label><input name="password" type="password" required autocomplete="current-password"><div class="row"><button class="gold">Login</button></div></form></div>`;
 }
@@ -176,10 +249,10 @@ function render() {
   const [, page, id] = (location.hash || '#/').slice(1).split('/');
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (page === 't' ? 'tournaments' : page || 'home')));
   document.getElementById('navAdmin').innerHTML = `<i>${S.admin ? '⚙' : '🔑'}</i>${S.admin ? 'Admin' : 'Login'}`;
-  if (page !== 't') watchMatches(null);
+  if (document.querySelector('#modal:not(.hidden)') && document.activeElement?.closest?.('#modal')) return; // modal khula ho to re-render mat karo
   const keep = window.scrollY;
-  if (document.querySelector('#modal:not(.hidden)') && document.activeElement?.closest?.('#modal')) return; // modal khula ho to page re-render mat karo
-  $app.innerHTML = page === 't' ? viewTournament(id) : page === 'tournaments' ? viewList(false) : page === 'history' ? viewList(true) : page === 'admin' ? viewAdmin() : viewHome();
+  $app.innerHTML = page === 't' ? viewTournament(id) : page === 'p' ? viewProfile(id) : page === 'players' ? viewPlayers()
+    : page === 'tournaments' ? viewList(false) : page === 'history' ? viewList(true) : page === 'admin' ? viewAdmin() : viewHome();
   window.scrollTo(0, keep);
 }
 window.addEventListener('hashchange', () => { S.tab = 'matches'; render(); window.scrollTo(0, 0); });
@@ -190,27 +263,44 @@ const openModal = html => { modal.innerHTML = `<div class="sheet">${html}</div>`
 const closeModal = () => { modal.classList.add('hidden'); modal.innerHTML = ''; render(); };
 modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
 const cancelBtn = `<button type="button" data-act="closeModal">Cancel</button>`;
-const curT = () => tById(S.matchesTid) || tById((location.hash.split('/')[2]));
+const curT = () => tById(location.hash.split('/')[2]);
 const teamOpts = (t, sel) => (t.teams || []).map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
 
+// Sport badalne par badminton/normal fields dikhayein
+document.addEventListener('change', e => {
+  if (e.target.name !== 'sport') return;
+  const bad = e.target.value === 'badminton';
+  document.querySelectorAll('.f-bad').forEach(x => x.classList.toggle('hidden', !bad));
+  document.querySelectorAll('.f-gen').forEach(x => x.classList.toggle('hidden', bad));
+});
+
 function formTournament(t) {
+  const bad = t ? isBad(t) : true;
   openModal(`<h3>${t ? 'Tournament Edit' : 'Naya Tournament'}</h3><form data-form="tour" data-id="${t?.id || ''}">
     <label>Tournament ka naam</label><input name="name" required value="${esc(t?.name || '')}" placeholder="Jaise: Winter Cup 2026">
-    <label>Sport</label><select name="sport" ${t ? 'disabled' : ''}>${sports().map(s => `<option value="${s.id}" ${t?.sport === s.id ? 'selected' : ''}>${s.icon} ${esc(s.name)}</option>`).join('')}</select>
-    ${t ? '' : `<label>Teams / Players (har line me ek). Format: Team naam | player1, player2</label><textarea name="teams" placeholder="Royal Kings | Rahul, Amit&#10;Gold Eagles | Sam, Vikas"></textarea>
-    <label class="check"><input type="checkbox" name="fixtures" checked> Sabke beech automatic fixtures (round robin) bana do</label>`}
+    <label>Sport</label><select name="sport" ${t ? 'disabled' : ''}>${sports().map(s => `<option value="${s.id}" ${(t ? t.sport : 'badminton') === s.id ? 'selected' : ''}>${s.icon} ${esc(s.name)}</option>`).join('')}</select>
+    ${t ? '' : `<div class="f-bad ${bad ? '' : 'hidden'}">
+        <label>Players chuniye (registered players)</label>
+        <div class="chkwrap">${S.players.map(p => `<label class="chk"><input type="checkbox" name="pl" value="${p.id}">${av(p, 'av-s')}${esc(p.name)}</label>`).join('') || '<p class="note">Abhi koi player nahi. Pehle 👥 Players se player add kijiye.</p>'}</div>
+        <label>Format</label><div class="radios"><label><input type="radio" name="fmt" value="singles" checked> Singles (1 vs 1)</label><label><input type="radio" name="fmt" value="doubles"> Doubles (2 vs 2)</label></div>
+        <p class="hint">Singles: har player ek team. Doubles: chune hue players me pehle 2 ek team, agle 2 doosri team (number even hona chahiye).</p></div>
+      <div class="f-gen ${bad ? 'hidden' : ''}"><label>Teams (har line me ek). Format: Team naam | player1, player2</label><textarea name="teams" placeholder="Royal Kings | Rahul, Amit&#10;Gold Eagles | Sam, Vikas"></textarea></div>
+      <label class="check"><input type="checkbox" name="fixtures" checked> Sabke beech automatic fixtures (round robin) bana do</label>`}
     <label>Points: Win / Draw / Loss</label><div style="display:flex;gap:8px"><input name="pw" type="number" value="${t?.ptsWin ?? 2}"><input name="pd" type="number" value="${t?.ptsDraw ?? 1}"><input name="pl" type="number" value="${t?.ptsLoss ?? 0}"></div>
     <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
 }
+
 function formMatch(t, m) {
+  const bad = usesPoints(t);
   openModal(`<h3>${m ? 'Match Edit' : 'Naya Match'}</h3><form data-form="match" data-id="${m?.id || ''}" data-tid="${t.id}">
     <label>Team A</label><select name="aId">${teamOpts(t, m?.aId)}</select><label>Team B</label><select name="bId">${teamOpts(t, m?.bId || (t.teams?.[1]?.id))}</select>
     <label>Round / Naam</label><input name="round" value="${esc(m?.round || '')}" placeholder="Round 1, Semi Final…">
     <label>Date & Time</label><input name="when" type="datetime-local" value="${esc(m?.when || '')}">
+    ${bad ? '<p class="hint">Badminton ka score point-by-point match page se banega.</p>' : `
     <label>Score A / Score B</label><div style="display:flex;gap:8px"><input name="aScore" type="number" min="0" value="${m?.aScore ?? 0}"><input name="bScore" type="number" min="0" value="${m?.bScore ?? 0}"></div>
-    <label>Detail (optional): jaise 21-15, 18-21, 21-19 ya 145/6 (20 ov)</label><input name="detail" value="${esc(m?.detail || '')}">
+    <label>Detail (optional): jaise 145/6 (20 ov)</label><input name="detail" value="${esc(m?.detail || '')}">
     <label>Status</label><select name="status">${['scheduled', 'live', 'completed'].map(s => `<option ${m?.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
-    <label>Winner (completed ke liye)</label><select name="winner"><option value="">Auto (score se)</option><option value="A" ${m?.winner === 'A' ? 'selected' : ''}>Team A</option><option value="B" ${m?.winner === 'B' ? 'selected' : ''}>Team B</option><option value="D" ${m?.winner === 'D' ? 'selected' : ''}>Draw / Tie</option></select>
+    <label>Winner (completed ke liye)</label><select name="winner"><option value="">Auto (score se)</option><option value="A" ${m?.winner === 'A' ? 'selected' : ''}>Team A</option><option value="B" ${m?.winner === 'B' ? 'selected' : ''}>Team B</option><option value="D" ${m?.winner === 'D' ? 'selected' : ''}>Draw / Tie</option></select>`}
     <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
 }
 function formTeam(t, x) {
@@ -218,9 +308,21 @@ function formTeam(t, x) {
     <label>Naam</label><input name="name" required value="${esc(x?.name || '')}"><label>Players (comma se alag)</label><input name="players" value="${esc(x?.players || '')}">
     <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
 }
+function formPlayer(p) {
+  openModal(`<h3>${p ? 'Player Edit' : 'Naya Player'}</h3><form data-form="player" data-id="${p?.id || ''}">
+    <label>Naam</label><input name="name" required value="${esc(p?.name || '')}" placeholder="Aarij Khan">
+    <label>Photo (optional)</label><input name="photo" type="file" accept="image/*">
+    ${p?.photo ? '<p class="hint">Naya photo na chunein to purani photo rahegi.</p>' : ''}
+    <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
+}
 
 /* ---------- actions ---------- */
-const matchById = id => S.matches.find(m => m.id === id) || S.live.find(m => m.id === id);
+async function savePoints(m, ev) {
+  const sc = scoreOf(ev), over = sc.A >= POINTS_TO_WIN || sc.B >= POINTS_TO_WIN;
+  const status = over ? 'completed' : ev.length ? 'live' : 'scheduled';
+  await updateDoc(doc(db, 'matches', m.id), { events: ev, aScore: sc.A, bScore: sc.B, status, winner: over ? (sc.A > sc.B ? 'A' : 'B') : '' });
+  if (over) toast(`🏆 Match khatam: ${sc.A} – ${sc.B}`);
+}
 
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
@@ -234,42 +336,75 @@ document.addEventListener('click', async e => {
       case 'logout': await signOut(auth); break;
       case 'newTour': formTournament(); break;
       case 'editTour': formTournament(t); break;
-      case 'newMatch': if ((t.teams || []).length < 2) return toast('Pehle kam se kam 2 teams add kijiye', true); formMatch(t); break;
-      case 'editMatch': formMatch(t || tById(matchById(id).tid), matchById(id)); break;
+      case 'newMatch': if ((t.teams || []).length < 2) return toast('Pehle kam se kam 2 teams/players chahiye', true); formMatch(t); break;
+      case 'editMatch': { const m = matchById(id); formMatch(tById(m.tid), m); break; }
       case 'newTeam': formTeam(t); break;
       case 'editTeam': formTeam(t, t.teams.find(x => x.id === id)); break;
+      case 'newPlayer': formPlayer(); break;
+      case 'editPlayer': formPlayer(pById(id)); break;
+      case 'delPlayer': {
+        if (S.tournaments.some(tt => (tt.teams || []).some(x => (x.playerIds || []).includes(id))))
+          return toast('Ye player kisi tournament me hai, isliye delete nahi ho sakta', true);
+        if (confirm('Ye player delete karna hai?')) { await deleteDoc(doc(db, 'players', id)); location.hash = '#/players'; }
+        break;
+      }
       case 'newSport': openModal(`<h3>Naya Sport</h3><form data-form="sport"><label>Naam</label><input name="name" required placeholder="Kabaddi"><label>Emoji icon</label><input name="icon" value="🏅" maxlength="4"><div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`); break;
       case 'score': {
         const m = matchById(id), f = el.dataset.side === 'a' ? 'aScore' : 'bScore';
         await updateDoc(doc(db, 'matches', id), { [f]: Math.max(0, (m[f] || 0) + Number(el.dataset.d)) }); break;
       }
+      case 'pt': {
+        const m = matchById(id), tt = tById(m.tid);
+        if (m.status === 'completed') return toast('Match complete hai. Pehle Reopen kijiye', true);
+        const side = sideOfPid(m, tt, el.dataset.pid);
+        if (!side) return toast('Ye player is match me nahi hai', true);
+        await savePoints(m, applyPoint(m.events || [], side, el.dataset.pid, el.dataset.kind)); break;
+      }
+      case 'undo': {
+        const m = matchById(id);
+        if (!m.events?.length) return toast('Undo karne ke liye koi point nahi hai', true);
+        await savePoints(m, m.events.slice(0, -1)); break;
+      }
       case 'mstatus': {
-        const m = matchById(id), v = el.dataset.v, upd = { status: v };
-        if (v === 'completed') upd.winner = autoWinner(m.aScore || 0, m.bScore || 0);
-        await updateDoc(doc(db, 'matches', id), upd); toast(v === 'live' ? 'Match live ho gaya' : v === 'completed' ? 'Match complete' : 'Updated'); break;
+        const m = matchById(id), v = el.dataset.v;
+        if (v === 'completed') {
+          if ((m.aScore || 0) + (m.bScore || 0) === 0) return toast('Pehle score daliye', true);
+          await updateDoc(doc(db, 'matches', id), { status: 'completed', winner: autoWinner(m.aScore || 0, m.bScore || 0) });
+          toast('Match complete');
+        } else {
+          await updateDoc(doc(db, 'matches', id), { status: v, winner: '' });
+          toast(v === 'live' ? 'Match live ho gaya' : 'Match reopen ho gaya');
+        }
+        break;
       }
       case 'delMatch': if (confirm('Ye match delete karna hai?')) await deleteDoc(doc(db, 'matches', id)); break;
       case 'delTeam':
-        if (S.matches.some(m => m.aId === id || m.bId === id)) return toast('Is team ke matches hain; pehle woh matches delete kijiye', true);
+        if (S.matches.some(m => m.tid === t.id && (m.aId === id || m.bId === id))) return toast('Is team ke matches hain; pehle woh matches delete kijiye', true);
         if (confirm('Team delete karni hai?')) await updateDoc(doc(db, 'tournaments', t.id), { teams: t.teams.filter(x => x.id !== id) }); break;
       case 'fixtures': {
         if ((t.teams || []).length < 2) return toast('Kam se kam 2 teams chahiye', true);
-        if (S.matches.length && !confirm('Pehle se matches hain. Naye fixtures aur add kar du?')) return;
-        await createFixtures(t.id, t.teams.map(x => x.id), S.matches.length ? 100 : 0); toast('Fixtures ban gaye'); break;
+        const ms = tm(t);
+        if (ms.length && !confirm('Pehle se matches hain. Naye fixtures aur add kar du?')) return;
+        await createFixtures(t.id, t.teams.map(x => x.id), ms.length ? 100 : 0); toast('Fixtures ban gaye'); break;
       }
       case 'finishTour': {
-        const rows = standings(t, S.matches);
+        const rows = standings(t, tm(t));
         openModal(`<h3>Tournament Complete</h3><form data-form="finish"><p class="note">Table ke hisaab se top team champion hogi. Chahein to badal sakte hain.</p><label>Champion</label><select name="champ">${rows.map(r => `<option value="${r.id}">${esc(r.name)} (${r.pts} pts)</option>`).join('')}</select><div class="row"><button class="gold">Complete & History me save</button>${cancelBtn}</div></form>`); break;
       }
       case 'reopenTour': await updateDoc(doc(db, 'tournaments', t.id), { status: 'live', championId: null, championName: null, finalStandings: null }); break;
-      case 'delTour':
+      case 'delTour': {
         if (!confirm('Poora tournament aur uske saare matches delete ho jayenge. Pakka?')) return;
-        { const snap = await getDocs(query(collection(db, 'matches'), where('tid', '==', t.id))); const b = writeBatch(db); snap.forEach(d => b.delete(d.ref)); b.delete(doc(db, 'tournaments', t.id)); await b.commit(); location.hash = '#/tournaments'; } break;
+        const b = writeBatch(db); tm(t).forEach(m => b.delete(doc(db, 'matches', m.id))); b.delete(doc(db, 'tournaments', t.id));
+        await b.commit(); location.hash = '#/tournaments'; break;
+      }
       case 'backup': {
-        const [a, b, c] = await Promise.all(['tournaments', 'matches', 'sports'].map(n => getDocs(collection(db, n))));
-        const data = { exportedAt: new Date().toISOString(), tournaments: a.docs.map(d => ({ id: d.id, ...d.data() })), matches: b.docs.map(d => ({ id: d.id, ...d.data() })), sports: c.docs.map(d => ({ id: d.id, ...d.data() })) };
-        const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-        link.download = `elite-arena-backup-${new Date().toISOString().slice(0, 10)}.json`; link.click(); toast('Backup download ho gaya'); break;
+        const [a, b, c, d] = await Promise.all(['tournaments', 'matches', 'sports', 'players'].map(n => getDocs(collection(db, n))));
+        const data = { exportedAt: new Date().toISOString(), tournaments: a.docs.map(x => ({ id: x.id, ...x.data() })), matches: b.docs.map(x => ({ id: x.id, ...x.data() })), sports: c.docs.map(x => ({ id: x.id, ...x.data() })), players: d.docs.map(x => ({ id: x.id, ...x.data() })) };
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        link.download = `elite-arena-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link); link.click(); link.remove();
+        toast('Backup download ho gaya'); break;
       }
     }
   } catch (err) { fail(err); }
@@ -278,7 +413,7 @@ document.addEventListener('click', async e => {
 async function createFixtures(tid, ids, offset) {
   const b = writeBatch(db); let n = 0;
   roundRobin(ids).forEach((pairs, r) => pairs.forEach(([a, bb]) => {
-    b.set(doc(collection(db, 'matches')), { tid, aId: a, bId: bb, aScore: 0, bScore: 0, status: 'scheduled', winner: '', round: `Round ${r + 1}`, roundNo: offset + r + 1, detail: '', when: '', created: Date.now() + n++ });
+    b.set(doc(collection(db, 'matches')), { tid, aId: a, bId: bb, aScore: 0, bScore: 0, status: 'scheduled', winner: '', events: [], round: `Round ${r + 1}`, roundNo: offset + r + 1, detail: '', when: '', created: Date.now() + n++ });
   }));
   await b.commit();
 }
@@ -293,12 +428,38 @@ document.addEventListener('submit', async e => {
         try { await signInWithEmailAndPassword(auth, v.email, v.password); toast('Login ho gaya'); }
         catch (er) { toast('Email ya password galat hai', true); } break;
       case 'sport': {
-        const name = v.name.trim(); await setDoc(doc(db, 'sports', name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || uid()), { name, icon: v.icon || '🏅' }); closeModal(); break;
+        const name = v.name.trim();
+        await setDoc(doc(db, 'sports', name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || uid()), { name, icon: v.icon || '🏅' }); closeModal(); break;
+      }
+      case 'player': {
+        const file = new FormData(f).get('photo');
+        let photo = id ? (pById(id)?.photo || '') : '';
+        if (file && file.size) photo = await compressImg(file);
+        const data = { name: v.name.trim(), photo };
+        if (id) await updateDoc(doc(db, 'players', id), data);
+        else await addDoc(collection(db, 'players'), { ...data, created: Date.now() });
+        closeModal(); toast('Player save ho gaya'); break;
       }
       case 'tour': {
         const pts = { ptsWin: +v.pw, ptsDraw: +v.pd, ptsLoss: +v.pl };
         if (id) { await updateDoc(doc(db, 'tournaments', id), { name: v.name.trim(), ...pts }); closeModal(); break; }
-        const teams = (v.teams || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [n, p] = l.split('|'); return { id: uid(), name: n.trim(), players: (p || '').trim() }; });
+        let teams;
+        if (v.sport === 'badminton') {
+          const ids = new FormData(f).getAll('pl');
+          if ((v.fmt || 'singles') === 'singles') {
+            if (ids.length < 2) return toast('Kam se kam 2 players chuniye', true);
+            teams = ids.map(pid => ({ id: uid(), name: pName(pid), players: pName(pid), playerIds: [pid] }));
+          } else {
+            if (ids.length < 4 || ids.length % 2) return toast('Doubles ke liye 4, 6, 8… players chuniye (even number)', true);
+            teams = [];
+            for (let i = 0; i < ids.length; i += 2) {
+              const pair = ids.slice(i, i + 2), nm = pair.map(pName).join(' + ');
+              teams.push({ id: uid(), name: nm, players: nm, playerIds: pair });
+            }
+          }
+        } else {
+          teams = (v.teams || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [n, p] = l.split('|'); return { id: uid(), name: n.trim(), players: (p || '').trim() }; });
+        }
         const ref = await addDoc(collection(db, 'tournaments'), { name: v.name.trim(), sport: v.sport, status: 'upcoming', teams, created: Date.now(), ...pts });
         if (v.fixtures && teams.length > 1) await createFixtures(ref.id, teams.map(x => x.id), 0);
         closeModal(); location.hash = '#/t/' + ref.id; toast('Tournament ban gaya'); break;
@@ -311,24 +472,24 @@ document.addEventListener('submit', async e => {
       }
       case 'match': {
         if (v.aId === v.bId) return toast('Dono teams alag chuniye', true);
+        if (usesPoints(t)) {
+          const data = { tid: t.id, aId: v.aId, bId: v.bId, round: v.round.trim(), when: v.when };
+          if (id) await updateDoc(doc(db, 'matches', id), data);
+          else await addDoc(collection(db, 'matches'), { ...data, aScore: 0, bScore: 0, events: [], status: 'scheduled', winner: '', detail: '', roundNo: 99, created: Date.now() });
+          closeModal(); break;
+        }
         const aScore = +v.aScore || 0, bScore = +v.bScore || 0;
         const data = { tid: t.id, aId: v.aId, bId: v.bId, round: v.round.trim(), when: v.when, aScore, bScore, detail: v.detail.trim(), status: v.status, winner: v.status === 'completed' ? (v.winner || autoWinner(aScore, bScore)) : '' };
         if (id) await updateDoc(doc(db, 'matches', id), data); else await addDoc(collection(db, 'matches'), { ...data, roundNo: 99, created: Date.now() });
         closeModal(); break;
       }
       case 'finish': {
-        const rows = standings(t, S.matches), champ = rows.find(r => r.id === v.champ);
+        const rows = standings(t, tm(t)), champ = rows.find(r => r.id === v.champ);
         await updateDoc(doc(db, 'tournaments', t.id), { status: 'completed', championId: champ.id, championName: champ.name, finalStandings: rows, completedAt: Date.now() });
         closeModal(); toast('🏆 Tournament history me save ho gaya'); break;
       }
     }
   } catch (err) { fail(err); }
-});
-
-// tournament khulte hi status "upcoming" -> "live" ho jaye jab pehla match live ho
-onSnapshot(query(collection(db, 'matches'), where('status', '==', 'live')), s => {
-  if (!S.admin) return;
-  s.docs.forEach(d => { const t = tById(d.data().tid); if (t && t.status === 'upcoming') updateDoc(doc(db, 'tournaments', t.id), { status: 'live' }).catch(() => {}); });
 });
 
 render();

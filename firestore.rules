@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Admin wahi hai jiska UID "admins" collection me document ID ke roop me hai.
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Admin list: user sirf apna hi document padh sakta hai, kisi ko likhne ki permission nahi.
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Sab log padh sakte hain (scores, tables, history, player profiles); sirf admin likh sakta hai.
+    match /sports/{id}      { allow read: if true; allow write: if isAdmin(); }
+    match /tournaments/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /matches/{id}     { allow read: if true; allow write: if isAdmin(); }
+    match /players/{id}     { allow read: if true; allow write: if isAdmin(); }
+
+    // Baaki sab kuch band.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
