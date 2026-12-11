@@ -280,14 +280,13 @@ function formTournament(t) {
     <label>Tournament name</label><input name="name" required value="${esc(t?.name || '')}" placeholder="e.g. Winter Cup 2026">
     <label>Sport</label><select name="sport" ${t ? 'disabled' : ''}>${sports().map(s => `<option value="${s.id}" ${(t ? t.sport : 'badminton') === s.id ? 'selected' : ''}>${s.icon} ${esc(s.name)}</option>`).join('')}</select>
     ${t ? '' : `<div class="f-bad ${bad ? '' : 'hidden'}">
-        <label>Select players (registered)</label>
-        <div class="chkwrap">${S.players.map(p => `<label class="chk"><input type="checkbox" name="pl" value="${p.id}">${av(p, 'av-s')}${esc(p.name)}</label>`).join('') || '<p class="note">No players yet. First add players from 👥 Players.</p>'}</div>
-        <label>Format</label><div class="radios"><label><input type="radio" name="fmt" value="singles" checked> Singles (1 vs 1)</label><label><input type="radio" name="fmt" value="doubles"> Doubles (2 vs 2)</label></div>
-        <p class="hint">Singles: each player is one team. Doubles: the first 2 selected players form one team, the next 2 form another (the number must be even).</p></div>
+        <label>Number of teams</label><select name="nteams">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${n} team${n > 1 ? 's' : ''}</option>`).join('')}</select>
+        <p class="hint">Next, you will name each team and tap its players.</p>
+      </div>
       <div class="f-gen ${bad ? 'hidden' : ''}"><label>Teams (one per line). Format: Team name | player1, player2</label><textarea name="teams" placeholder="Royal Kings | Rahul, Amit&#10;Gold Eagles | Sam, Vikas"></textarea></div>
       <label class="check"><input type="checkbox" name="fixtures" checked> Create automatic fixtures (round robin) between all teams</label>`}
     <label>Points: Win / Draw / Loss</label><div style="display:flex;gap:8px"><input name="pw" type="number" value="${t?.ptsWin ?? 2}"><input name="pd" type="number" value="${t?.ptsDraw ?? 1}"><input name="plo" type="number" value="${t?.ptsLoss ?? 0}"></div>
-    <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
+    <div class="row"><button class="gold">Next</button>${cancelBtn}</div></form>`);
 }
 
 function formMatch(t, m) {
@@ -315,6 +314,42 @@ function formPlayer(p) {
     ${p?.photo ? '<p class="hint">If you do not pick a new photo, the old one stays.</p>' : ''}
     <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
 }
+
+/* ---------- badminton team wizard ---------- */
+let W = null;
+function startWizard(v, pts) {
+  if (!S.players.length) return toast('Pehle 👥 Players se players add kijiye', true);
+  W = { name: v.name.trim(), pts, fixtures: !!v.fixtures, i: 0,
+    teams: Array.from({ length: +(v.nteams || 2) }, () => ({ name: '', size: 2, players: [] })) };
+  renderWizard();
+}
+function renderWizard() {
+  const n = W.teams.length, tm = W.teams[W.i], owner = {};
+  W.teams.forEach((x, ti) => x.players.forEach(pid => owner[pid] = ti));
+  const full = tm.players.length === tm.size, last = W.i === n - 1;
+  const pool = S.players.map(p => {
+    const ti = owner[p.id], mine = ti === W.i, used = ti !== undefined && !mine;
+    return `<button type="button" class="pick ${mine ? 'on' : ''}" data-act="wzpick" data-id="${p.id}" ${used ? 'disabled' : ''}>` +
+      `${av(p, 'av-s')}<span>${esc(p.name)}${used ? `<small>${esc(W.teams[ti].name || 'Team ' + (ti + 1))}</small>` : ''}</span></button>`;
+  }).join('');
+  openModal(`<h3>Team ${W.i + 1} of ${n}</h3>
+    <label>Team name</label><input data-wz="name" value="${esc(tm.name)}" placeholder="e.g. Chennai Super Kings">
+    <label>Formation</label>
+    <div class="seg">
+      <button type="button" class="${tm.size === 1 ? 'on' : ''}" data-act="wzsize" data-v="1">Singles (1)</button>
+      <button type="button" class="${tm.size === 2 ? 'on' : ''}" data-act="wzsize" data-v="2">Doubles (2)</button>
+    </div>
+    <label>Tap players for this team (${tm.players.length}/${tm.size})</label>
+    <div class="pickgrid">${pool}</div>
+    <p class="hint">This team: ${tm.players.map(pName).join(' + ') || 'none yet'}</p>
+    <div class="row">${W.i > 0 ? '<button type="button" data-act="wzback">← Back</button>' : ''}
+      ${last ? `<button class="gold" data-act="wzcreate" ${full ? '' : 'disabled'}>Create Tournament</button>`
+             : `<button class="gold" data-act="wznext" ${full ? '' : 'disabled'}>Next team →</button>`}
+      ${cancelBtn}</div>`);
+}
+document.addEventListener('input', e => {
+  if (e.target.dataset?.wz === 'name' && W) W.teams[W.i].name = e.target.value;
+});
 
 /* ---------- actions ---------- */
 async function savePoints(m, ev) {
@@ -347,6 +382,31 @@ document.addEventListener('click', async e => {
           return toast('This player is in a tournament, so it cannot be deleted', true);
         if (confirm('Delete this player?')) { await deleteDoc(doc(db, 'players', id)); location.hash = '#/players'; }
         break;
+      }
+      case 'wzpick': {
+        const tm = W.teams[W.i], pid = el.dataset.id;
+        if (tm.players.includes(pid)) tm.players = tm.players.filter(x => x !== pid);
+        else if (tm.players.length >= tm.size) return toast(`This team already has ${tm.size}. Remove one first.`, true);
+        else tm.players.push(pid);
+        renderWizard(); break;
+      }
+      case 'wzsize': {
+        const tm = W.teams[W.i]; tm.size = +el.dataset.v; tm.players = tm.players.slice(0, tm.size);
+        renderWizard(); break;
+      }
+      case 'wznext':
+        if (W.teams[W.i].players.length !== W.teams[W.i].size) return toast('Team ke players poore chuniye', true);
+        W.i++; renderWizard(); break;
+      case 'wzback': W.i--; renderWizard(); break;
+      case 'wzcreate': {
+        if (!W.teams.every(x => x.players.length === x.size)) return toast('Every team needs its players', true);
+        const teams = W.teams.map(x => {
+          const players = x.players.map(pName).join(' + ');
+          return { id: uid(), name: x.name.trim() || players, players, playerIds: [...x.players] };
+        });
+        const ref = await addDoc(collection(db, 'tournaments'), { name: W.name, sport: 'badminton', status: 'upcoming', teams, created: Date.now(), ...W.pts });
+        if (W.fixtures && teams.length > 1) await createFixtures(ref.id, teams.map(x => x.id), 0);
+        W = null; closeModal(); location.hash = '#/t/' + ref.id; toast('Tournament created'); break;
       }
       case 'newSport': openModal(`<h3>New Sport</h3><form data-form="sport"><label>Naam</label><input name="name" required placeholder="Kabaddi"><label>Emoji icon</label><input name="icon" value="🏅" maxlength="4"><div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`); break;
       case 'score': {
@@ -444,20 +504,8 @@ document.addEventListener('submit', async e => {
         const pts = { ptsWin: +v.pw, ptsDraw: +v.pd, ptsLoss: +v.plo };
         if (id) { await updateDoc(doc(db, 'tournaments', id), { name: v.name.trim(), ...pts }); closeModal(); break; }
         let teams;
-        if (v.sport === 'badminton') {
-          const ids = new FormData(f).getAll('pl');
-          if ((v.fmt || 'singles') === 'singles') {
-            if (ids.length < 2) return toast('Select at least 2 players', true);
-            teams = ids.map(pid => ({ id: uid(), name: pName(pid), players: pName(pid), playerIds: [pid] }));
-          } else {
-            if (ids.length < 4 || ids.length % 2) return toast('For doubles, select 4, 6, 8… players (an even number)', true);
-            teams = [];
-            for (let i = 0; i < ids.length; i += 2) {
-              const pair = ids.slice(i, i + 2), nm = pair.map(pName).join(' + ');
-              teams.push({ id: uid(), name: nm, players: nm, playerIds: pair });
-            }
-          }
-        } else {
+        if (v.sport === 'badminton') return startWizard(v, pts);
+        {
           teams = (v.teams || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [n, p] = l.split('|'); return { id: uid(), name: n.trim(), players: (p || '').trim() }; });
         }
         const ref = await addDoc(collection(db, 'tournaments'), { name: v.name.trim(), sport: v.sport, status: 'upcoming', teams, created: Date.now(), ...pts });
