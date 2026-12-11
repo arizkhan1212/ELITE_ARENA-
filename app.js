@@ -277,7 +277,7 @@ document.addEventListener('change', e => {
 function formTournament(t) {
   const bad = t ? isBad(t) : true;
   openModal(`<h3>${t ? 'Tournament Edit' : 'New Tournament'}</h3><form data-form="tour" data-id="${t?.id || ''}">
-    <label>Tournament ka naam</label><input name="name" required value="${esc(t?.name || '')}" placeholder="e.g. Winter Cup 2026">
+    <label>Tournament name</label><input name="name" required value="${esc(t?.name || '')}" placeholder="e.g. Winter Cup 2026">
     <label>Sport</label><select name="sport" ${t ? 'disabled' : ''}>${sports().map(s => `<option value="${s.id}" ${(t ? t.sport : 'badminton') === s.id ? 'selected' : ''}>${s.icon} ${esc(s.name)}</option>`).join('')}</select>
     ${t ? '' : `<div class="f-bad ${bad ? '' : 'hidden'}">
         <label>Select players (registered)</label>
@@ -286,7 +286,7 @@ function formTournament(t) {
         <p class="hint">Singles: each player is one team. Doubles: the first 2 selected players form one team, the next 2 form another (the number must be even).</p></div>
       <div class="f-gen ${bad ? 'hidden' : ''}"><label>Teams (one per line). Format: Team name | player1, player2</label><textarea name="teams" placeholder="Royal Kings | Rahul, Amit&#10;Gold Eagles | Sam, Vikas"></textarea></div>
       <label class="check"><input type="checkbox" name="fixtures" checked> Create automatic fixtures (round robin) between all teams</label>`}
-    <label>Points: Win / Draw / Loss</label><div style="display:flex;gap:8px"><input name="pw" type="number" value="${t?.ptsWin ?? 2}"><input name="pd" type="number" value="${t?.ptsDraw ?? 1}"><input name="pl" type="number" value="${t?.ptsLoss ?? 0}"></div>
+    <label>Points: Win / Draw / Loss</label><div style="display:flex;gap:8px"><input name="pw" type="number" value="${t?.ptsWin ?? 2}"><input name="pd" type="number" value="${t?.ptsDraw ?? 1}"><input name="plo" type="number" value="${t?.ptsLoss ?? 0}"></div>
     <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
 }
 
@@ -441,7 +441,7 @@ document.addEventListener('submit', async e => {
         closeModal(); toast('Player saved'); break;
       }
       case 'tour': {
-        const pts = { ptsWin: +v.pw, ptsDraw: +v.pd, ptsLoss: +v.pl };
+        const pts = { ptsWin: +v.pw, ptsDraw: +v.pd, ptsLoss: +v.plo };
         if (id) { await updateDoc(doc(db, 'tournaments', id), { name: v.name.trim(), ...pts }); closeModal(); break; }
         let teams;
         if (v.sport === 'badminton') {
