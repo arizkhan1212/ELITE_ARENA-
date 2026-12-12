@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { POINTS_TO_WIN, scoreOf, sideOfPid, applyPoint, playerStats } from "./stats.js";
+import { POINTS_TO_WIN, scoreOf, sideOfPid, applyPoint, playerStats, trainingStats } from "./stats.js";
 
 const $app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -25,7 +25,8 @@ const DEFAULT_SPORTS = [
   { id: 'volleyball', name: 'Volleyball', icon: '🏐' }
 ];
 
-const S = { user: null, admin: false, customSports: [], tournaments: [], players: [], matches: [], tab: 'matches', sportTab: 'tours', filter: 'all', loaded: false, pLoaded: false, mLoaded: false };
+const S = { user: null, admin: false, customSports: [], tournaments: [], players: [], matches: [], tab: 'matches', sportTab: 'tours', filter: 'all', loaded: false, pLoaded: false, mLoaded: false,
+  training: [], trLoaded: false, trErr: false, trTab: 'matches', trSport: 'all', tstatus: 'all' };
 
 /* ---------- helpers ---------- */
 const sports = () => [...DEFAULT_SPORTS, ...S.customSports.filter(c => !DEFAULT_SPORTS.some(d => d.id === c.id))];
@@ -113,6 +114,11 @@ onSnapshot(collection(db, 'matches'), s => {
   });
 }, onErr);
 
+onSnapshot(collection(db, 'trainingMatches'), s => {
+  S.training = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((x, y) => (y.created || 0) - (x.created || 0));
+  S.trLoaded = true; S.trErr = false; render();
+}, e => { console.error(e); S.trLoaded = true; S.trErr = true; render(); });
+
 onAuthStateChanged(auth, async u => {
   S.user = u; S.admin = false;
   if (u) { try { S.admin = (await getDoc(doc(db, 'admins', u.uid))).exists(); } catch (e) { S.admin = false; } }
@@ -183,27 +189,60 @@ function viewSport(id) {
     ${live}${tabs}${body}`;
 }
 
+/* ---------- v2 helpers ---------- */
+const tStat = t => t.status === 'completed' ? 'completed' : (t.status === 'live' || tm(t).some(m => m.status === 'live')) ? 'live' : 'upcoming';
+const ymd = d => { const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+const dayOf = w => { if (!w) return ''; if (/^\d{4}-\d{2}-\d{2}/.test(w)) return w.slice(0, 10); const d = new Date(w); return isNaN(d) ? '' : ymd(d); };
+const fmtDay = k => new Date(k + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const secHead = (title, link) => `<div class="sechead"><h2>${title}</h2>${link || ''}</div>`;
+const LOADING = '<div class="loading">Loading…</div>';
+
 function viewHome() {
-  const live = S.matches.filter(m => m.status === 'live').map(m => { const t = tById(m.tid); return t ? matchCard(t, m, true) : ''; }).join('');
-  const recent = S.tournaments.slice(0, 5).map(tourCard).join('');
+  const liveHtml = S.matches.filter(m => m.status === 'live').map(m => { const t = tById(m.tid); return t ? matchCard(t, m, true) : ''; }).join('');
+  const stamp = t => t.completedAt || t.created || 0;
+  const popular = S.tournaments.filter(t => tStat(t) !== 'upcoming')
+    .sort((a, b) => (tStat(a) === 'live' ? 0 : 1) - (tStat(b) === 'live' ? 0 : 1) || stamp(b) - stamp(a)).slice(0, 2);
+  const upcoming = S.tournaments.filter(t => tStat(t) === 'upcoming').slice(0, 2);
+  const top = board().slice(0, 10);
+  const all = '<a class="more" href="#/tournaments">See all →</a>';
   return `<div class="hero"><h1>ELITE ARENA</h1><p>COMPETE. CONQUER. DOMINATE.</p></div>
-  <h2>● Live Matches</h2>${live || '<div class="card empty">No match is live right now</div>'}
-  <h2>Sports</h2><div class="sportgrid">${sports().map(s => `<a class="sport" href="#/s/${s.id}"><span class="ic">${s.icon}</span><span>${esc(s.name)}</span><small>${S.tournaments.filter(t => t.sport === s.id).length} tournaments</small></a>`).join('')}</div>
-  ${S.admin ? `<div class="row"><button data-act="newSport">+ New Sport</button></div>` : ''}
-  <h2>Players</h2><a class="card trow" href="#/players"><div><div class="nm">👥 Players & Profiles</div><div class="sub">Player stats, photos and tournament-wise records</div></div></a>
-  <h2>Recent Tournaments</h2>${S.loaded ? (recent || '<div class="card empty">No tournaments yet</div>') : '<div class="loading">Loading…</div>'}`;
+  <h2>● Live Matches</h2>${S.mLoaded ? (liveHtml || '<div class="card empty">No Live Matches</div>') : LOADING}
+  ${secHead('Popular / Recent Tournaments', all)}${S.loaded ? (popular.map(tourCard).join('') || '<div class="card empty">No Tournaments</div>') : LOADING}
+  ${secHead('Upcoming Tournaments', all)}${S.loaded ? (upcoming.map(tourCard).join('') || '<div class="card empty">No Upcoming Tournaments</div>') : LOADING}
+  ${secHead('Player Stats', '<a class="more" href="#/players">All players →</a>')}
+  ${S.pLoaded && S.mLoaded ? (top.map((x, i) => `<a class="card lb" href="#/p/${x.p.id}"><span class="rank ${i < 3 ? 'r' + (i + 1) : ''}">${i + 1}</span>${av(x.p, 'av-s')}<span class="lbn">${esc(x.p.name)}</span><span class="lbs">${x.st.w}W · ${x.st.l}L · ${x.st.pts} pts</span></a>`).join('')
+    || '<div class="card empty">No stats yet. Stats appear after matches are played.</div>') : LOADING}`;
 }
 
 function chipsHtml() {
   return `<div class="chips"><button class="chip ${S.filter === 'all' ? 'on' : ''}" data-act="filter" data-id="all">All</button>${sports().map(s => `<button class="chip ${S.filter === s.id ? 'on' : ''}" data-act="filter" data-id="${s.id}">${s.icon} ${esc(s.name)}</button>`).join('')}</div>`;
 }
 
-function viewList(completed) {
-  const list = S.tournaments.filter(t => (completed ? t.status === 'completed' : t.status !== 'completed') && (S.filter === 'all' || t.sport === S.filter));
-  return `<div class="bar" style="margin-top:8px"><h2 style="margin:8px 0">${completed ? 'History' : 'Tournaments'}</h2>
-    ${S.admin && !completed ? `<button class="gold sm" data-act="newTour">+ New Tournament</button>` : ''}${S.admin && completed ? `<button class="sm" data-act="backup">⬇ Backup</button>` : ''}</div>
-    ${chipsHtml()}<div style="height:12px"></div>
-    ${S.loaded ? (list.map(tourCard).join('') || `<div class="card empty">${completed ? 'No completed tournaments yet' : 'No tournaments found'}</div>`) : '<div class="loading">Loading…</div>'}`;
+function viewTournaments() {
+  const list = S.tournaments.filter(t => (S.filter === 'all' || t.sport === S.filter) && (S.tstatus === 'all' || tStat(t) === S.tstatus));
+  const days = {};
+  list.forEach(t => {
+    const by = {};
+    tm(t).filter(m => !m.bye).forEach(m => { const d = dayOf(m.when); if (d) (by[d] = by[d] || []).push(m); });
+    const keys = Object.keys(by);
+    if (!keys.length) keys.push(ymd(new Date(t.created || Date.now())));
+    keys.forEach(d => (days[d] = days[d] || []).push({ t, ms: (by[d] || []).sort((x, y) => (x.when || '').localeCompare(y.when || '')) }));
+  });
+  const card = ({ t, ms }) => {
+    const sp = sportOf(t.sport), s = tStat(t);
+    return `<div class="card tcard"><a href="#/t/${t.id}" class="trow"><div><div class="nm">${sp.icon} ${esc(t.name)}</div>
+      <div class="sub">${esc(sp.name)} · ${(t.teams || []).length} teams${t.status === 'completed' ? ' · 🏆 ' + esc(t.championName || '') : ''}</div></div><span class="badge ${s}">${s}</span></a>
+      ${ms.map(m => `<a href="#/t/${t.id}" class="mini"><span>${esc(teamName(t, m.aId))} vs ${esc(teamName(t, m.bId))}</span><b>${m.status === 'scheduled' ? '—' : `${m.aScore ?? 0}–${m.bScore ?? 0}`}</b><span class="badge ${m.status}">${m.status === 'live' ? '● LIVE' : m.status}</span></a>`).join('')}</div>`;
+  };
+  const statusChips = `<div class="chips">${[['all', 'All'], ['upcoming', 'Upcoming'], ['live', 'Live'], ['completed', 'Completed']].map(([k, l]) =>
+    `<button class="chip ${S.tstatus === k ? 'on' : ''}" data-act="tstatus" data-id="${k}">${l}</button>`).join('')}</div>`;
+  const sp = S.filter !== 'all' ? sportOf(S.filter) : null;
+  const body = Object.keys(days).sort().reverse().map(d => `<div class="dayh">${fmtDay(d)}</div>${days[d].map(card).join('')}`).join('');
+  return `<div class="bar" style="margin-top:8px"><h2 style="margin:8px 0">Tournaments</h2>
+    ${S.admin ? `<button class="gold sm" data-act="newTour">+ New Tournament</button>` : ''}</div>
+    ${chipsHtml()}${statusChips}
+    ${sp ? `<a class="backlink" href="#/s/${sp.id}">${sp.icon} ${esc(sp.name)}: players & stats →</a>` : ''}
+    ${S.loaded ? (body || '<div class="card empty" style="margin-top:12px">No tournaments found</div>') : LOADING}`;
 }
 
 function viewTournament(id) {
@@ -273,20 +312,79 @@ function viewProfile(id, sportId) {
     }).join('') || ''}`;
 }
 
+/* ---------- training (main stats se alag) ---------- */
+const trById = id => S.training.find(m => m.id === id);
+const trSide = (m, pid) => (m.aIds || []).includes(pid) ? 'A' : (m.bIds || []).includes(pid) ? 'B' : null;
+const trNames = ids => (ids || []).map(pName).join(' + ') || '—';
+
+async function saveTrPoints(m, ev) {
+  const sc = scoreOf(ev), over = sc.A >= POINTS_TO_WIN || sc.B >= POINTS_TO_WIN;
+  await updateDoc(doc(db, 'trainingMatches', m.id), { events: ev, aScore: sc.A, bScore: sc.B, status: over ? 'completed' : ev.length ? 'live' : 'scheduled', winner: over ? (sc.A > sc.B ? 'A' : 'B') : '' });
+  if (over) toast(`🏆 Training match over: ${sc.A} – ${sc.B}`);
+}
+
+function trCard(m) {
+  const sp = sportOf(m.sport), bad = m.sport === 'badminton', done = m.status === 'completed';
+  const side = (ids, label) => `<div class="sd-h">${label}</div>` + (ids || []).map(pid =>
+    `<div class="prow"><span class="pname">${av(pById(pid), 'av-s')}${esc(pName(pid))}</span>
+     <span class="pbtns"><button class="sm gold" data-act="trpt" data-id="${m.id}" data-pid="${pid}" data-kind="won">✚ Point won</button>
+     <button class="sm danger" data-act="trpt" data-id="${m.id}" data-pid="${pid}" data-kind="err">✖ Error</button></span></div>`).join('');
+  const pad = S.admin && bad && !done ? `<div class="pad"><div class="hint">Tap ✚ for the player who won the point. Tap ✖ for the player who made the error.</div>
+    ${side(m.aIds, 'Team A')}${side(m.bIds, 'Team B')}
+    <div class="row"><button class="sm" data-act="trundo" data-id="${m.id}">↶ Last point undo</button></div></div>` : '';
+  const plus = S.admin && !bad && !done ? `<span class="plus">${['a', 'b'].map(sd => `<button data-act="trscore" data-id="${m.id}" data-side="${sd}" data-d="-1">−</button><button data-act="trscore" data-id="${m.id}" data-side="${sd}" data-d="1">+</button>`).join('<span style="width:8px"></span>')}</span>` : '';
+  const ad = S.admin ? `<div class="row">${plus}
+    ${!bad && m.status === 'scheduled' ? `<button class="sm gold" data-act="trstatus" data-id="${m.id}" data-v="live">▶ Start Live</button>` : ''}
+    ${!bad && m.status === 'live' ? `<button class="sm gold" data-act="trstatus" data-id="${m.id}" data-v="completed">✔ Finish</button>` : ''}
+    ${done ? `<button class="sm" data-act="trstatus" data-id="${m.id}" data-v="live">Reopen</button>` : ''}
+    <button class="sm danger" data-act="trdel" data-id="${m.id}">Delete</button></div>` : '';
+  return `<div class="card match ${m.status}">
+    <div class="bar"><span class="sub">${sp.icon} ${esc(sp.name)} · <span class="tag">TRAINING</span></span><span class="badge ${m.status}">${m.status === 'live' ? '● LIVE' : m.status}</span></div>
+    <div class="scoreline"><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${esc(trNames(m.aIds))}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${esc(trNames(m.bIds))}</div></div>
+    ${pad}${ad}</div>`;
+}
+
+function viewTraining() {
+  const head = `<div class="bar" style="margin-top:8px"><h2 style="margin:8px 0">🏋 Training</h2>${S.admin ? `<button class="gold sm" data-act="newTr">+ Training Match</button>` : ''}</div>
+    <p class="note">Training ke matches aur stats alag hain. Ye main stats aur tournaments me nahi judte.</p>`;
+  if (S.trErr) return head + `<div class="card empty">Training data load nahi ho paya. Firestore rules me <b>trainingMatches</b> publish karna baaki hai.</div>`;
+  const list = S.training.filter(m => S.trSport === 'all' || m.sport === S.trSport);
+  const tabs = `<div class="tabs">${[['matches', 'Matches'], ['stats', 'Player Stats']].map(([k, l]) => `<button class="${S.trTab === k ? 'on' : ''}" data-act="trtab" data-id="${k}">${l}</button>`).join('')}</div>`;
+  const chips = `<div class="chips">${[{ id: 'all', name: 'All', icon: '' }, ...sports()].map(s => `<button class="chip ${S.trSport === s.id ? 'on' : ''}" data-act="trsport" data-id="${s.id}">${s.icon} ${esc(s.name)}</button>`).join('')}</div>`;
+  let body;
+  if (!S.trLoaded) body = LOADING;
+  else if (S.trTab === 'matches') {
+    const days = {}; list.forEach(m => (days[m.date || ymd(new Date(m.created || Date.now()))] ||= []).push(m));
+    body = Object.keys(days).sort().reverse().map(d => `<div class="dayh">${fmtDay(d)}</div>${days[d].map(trCard).join('')}`).join('')
+      || '<div class="card empty" style="margin-top:12px">No training matches yet</div>';
+  } else {
+    const rows = trainingStats(list).filter(r => r.m > 0)
+      .sort((x, y) => y.w - x.w || (y.w / y.m) - (x.w / x.m) || y.pts - x.pts);
+    body = rows.length ? `<div class="card" style="margin-top:12px"><table><tr><th class="l">#  PLAYER</th><th>M</th><th>W</th><th>L</th><th>WIN%</th><th>PTS</th></tr>
+      ${rows.map((r, i) => `<tr><td class="l">${i + 1}. ${esc(pName(r.pid))}</td><td>${r.m}</td><td>${r.w}</td><td>${r.l}</td><td>${Math.round(r.w / r.m * 100)}%</td><td class="pts">${r.pts}</td></tr>`).join('')}</table></div>
+      <div class="note">Sirf completed training matches ginte hain.</div>`
+      : '<div class="card empty" style="margin-top:12px">No training stats yet. Stats appear after training matches are completed.</div>';
+  }
+  return `${head}${tabs}${chips}${body}`;
+}
+
 function viewAdmin() {
-  if (S.admin) return `<div class="card gold" style="margin-top:14px"><h3>Admin Mode ON</h3><p class="note">${esc(S.user?.email || '')}<br>You can manage tournaments, players, scores and history.</p><button data-act="logout">Logout</button></div>`;
+  if (S.admin) return `<div class="card gold" style="margin-top:14px"><h3>Admin Mode ON</h3><p class="note">${esc(S.user?.email || '')}<br>You can manage tournaments, training, players, scores and history.</p><button data-act="logout">Logout</button></div>
+    <h2>Admin Tools</h2>
+    <div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="newTour">+ Tournament</button><button class="sm gold" data-act="newTr">+ Training Match</button><button class="sm" data-act="newSport">+ New Sport</button><button class="sm" data-act="backup">⬇ Backup</button></div>
+    <a class="card trow" href="#/players"><div><div class="nm">👥 Players & Profiles</div><div class="sub">Add or edit players and photos</div></div></a>`;
   if (S.user) return `<div class="card" style="margin-top:14px"><h3>Not an admin</h3><p class="note">${esc(S.user.email)} is logged in, but its UID is not in the <b>admins</b> collection in Firestore. See step 3 of the SETUP guide.</p><button data-act="logout">Logout</button></div>`;
   return `<div class="card" style="margin-top:14px"><h3>Admin Login</h3><form data-form="login"><label>Email</label><input name="email" type="email" required autocomplete="username"><label>Password</label><input name="password" type="password" required autocomplete="current-password"><div class="row"><button class="gold">Login</button></div></form></div>`;
 }
 
 function render() {
   const [, page, id, sub, sid] = (location.hash || '#/').slice(1).split('/');
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (page === 't' ? 'tournaments' : page === 's' ? 'home' : page || 'home')));
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === ({ t: 'tournaments', s: 'tournaments', history: 'tournaments', p: 'home', players: 'home' }[page] || page || 'home')));
   document.getElementById('navAdmin').innerHTML = `<i>${S.admin ? '⚙' : '🔑'}</i>${S.admin ? 'Admin' : 'Login'}`;
   if (document.querySelector('#modal:not(.hidden)') && document.activeElement?.closest?.('#modal')) return; // modal khula ho to re-render mat karo
   const keep = window.scrollY;
-  $app.innerHTML = page === 't' ? viewTournament(id) : page === 's' ? (sub === 'p' ? viewProfile(sid, id) : viewSport(id)) : page === 'players' ? viewPlayers()
-    : page === 'tournaments' ? viewList(false) : page === 'history' ? viewList(true) : page === 'admin' ? viewAdmin() : viewHome();
+  $app.innerHTML = page === 't' ? viewTournament(id) : page === 's' ? (sub === 'p' ? viewProfile(sid, id) : viewSport(id)) : page === 'p' ? viewProfile(id) : page === 'players' ? viewPlayers()
+    : (page === 'tournaments' || page === 'history') ? viewTournaments() : page === 'training' ? viewTraining() : page === 'admin' ? viewAdmin() : viewHome();
   window.scrollTo(0, keep);
 }
 window.addEventListener('hashchange', () => { S.tab = 'matches'; S.sportTab = 'tours'; render(); window.scrollTo(0, 0); });
@@ -351,6 +449,17 @@ function formPlayer(p) {
     <div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`);
 }
 
+function formTraining() {
+  if (!S.players.length) return toast('Pehle 👥 Players se players add kijiye', true);
+  const pk = n => `<div class="chkwrap">${S.players.map(p => `<label class="chk"><input type="checkbox" name="${n}" value="${p.id}">${esc(p.name)}</label>`).join('')}</div>`;
+  openModal(`<h3>New Training Match</h3><form data-form="training">
+    <label>Sport</label><select name="sport">${sports().map(s => `<option value="${s.id}">${s.icon} ${esc(s.name)}</option>`).join('')}</select>
+    <label>Date</label><input name="date" type="date" required value="${ymd(new Date())}">
+    <label>Team A players</label>${pk('a')}
+    <label>Team B players</label>${pk('b')}
+    <div class="row"><button class="gold">Create</button>${cancelBtn}</div></form>`);
+}
+
 /* ---------- badminton team wizard ---------- */
 let W = null;
 function startWizard(v, pts) {
@@ -404,10 +513,44 @@ document.addEventListener('click', async e => {
     switch (act) {
       case 'closeModal': closeModal(); break;
       case 'filter': S.filter = id; render(); break;
+      case 'tstatus': S.tstatus = id; render(); break;
+      case 'trsport': S.trSport = id; render(); break;
+      case 'trtab': S.trTab = id; render(); break;
+      case 'newTr': formTraining(); break;
+      case 'trpt': {
+        const m = trById(id);
+        if (m.status === 'completed') return toast('Match is complete. Reopen it first', true);
+        const side = trSide(m, el.dataset.pid);
+        if (!side) return toast('This player is not in this match', true);
+        navigator.vibrate?.(25);
+        await saveTrPoints(m, applyPoint(m.events || [], side, el.dataset.pid, el.dataset.kind)); break;
+      }
+      case 'trundo': {
+        const m = trById(id);
+        if (!m.events?.length) return toast('There is no point to undo', true);
+        await saveTrPoints(m, m.events.slice(0, -1)); break;
+      }
+      case 'trscore': {
+        const m = trById(id), f = el.dataset.side === 'a' ? 'aScore' : 'bScore';
+        await updateDoc(doc(db, 'trainingMatches', id), { [f]: Math.max(0, (m[f] || 0) + Number(el.dataset.d)) }); break;
+      }
+      case 'trstatus': {
+        const m = trById(id), v = el.dataset.v;
+        if (v === 'completed') {
+          if ((m.aScore || 0) + (m.bScore || 0) === 0) return toast('Enter the score first', true);
+          await updateDoc(doc(db, 'trainingMatches', id), { status: 'completed', winner: autoWinner(m.aScore || 0, m.bScore || 0) });
+          toast('Training match complete');
+        } else {
+          await updateDoc(doc(db, 'trainingMatches', id), { status: v, winner: '' });
+          toast(v === 'live' ? 'Match is live' : 'Match reopened');
+        }
+        break;
+      }
+      case 'trdel': if (confirm('Delete this training match?')) await deleteDoc(doc(db, 'trainingMatches', id)); break;
       case 'pickSport': S.filter = id; break;
       case 'tab': S.tab = id; render(); break;
       case 'logout': await signOut(auth); break;
-      case 'newTour': formTournament(); break;
+      case 'newTour': formTournament(undefined, S.filter !== 'all' ? S.filter : undefined); break;
       case 'editTour': formTournament(t); break;
       case 'newMatch': if ((t.teams || []).length < 2) return toast('You need at least 2 teams/players first', true); formMatch(t); break;
       case 'editMatch': { const m = matchById(id); formMatch(tById(m.tid), m); break; }
@@ -416,8 +559,9 @@ document.addEventListener('click', async e => {
       case 'newPlayer': formPlayer(); break;
       case 'editPlayer': formPlayer(pById(id)); break;
       case 'delPlayer': {
-        if (S.tournaments.some(tt => (tt.teams || []).some(x => (x.playerIds || []).includes(id))))
-          return toast('This player is in a tournament, so it cannot be deleted', true);
+        if (S.tournaments.some(tt => (tt.teams || []).some(x => (x.playerIds || []).includes(id))) ||
+            S.training.some(m => (m.aIds || []).includes(id) || (m.bIds || []).includes(id)))
+          return toast('This player is in a tournament or training match, so it cannot be deleted', true);
         if (confirm('Delete this player?')) { await deleteDoc(doc(db, 'players', id)); location.hash = '#/players'; }
         break;
       }
@@ -544,8 +688,8 @@ document.addEventListener('click', async e => {
         await b.commit(); location.hash = '#/tournaments'; break;
       }
       case 'backup': {
-        const [a, b, c, d] = await Promise.all(['tournaments', 'matches', 'sports', 'players'].map(n => getDocs(collection(db, n))));
-        const data = { exportedAt: new Date().toISOString(), tournaments: a.docs.map(x => ({ id: x.id, ...x.data() })), matches: b.docs.map(x => ({ id: x.id, ...x.data() })), sports: c.docs.map(x => ({ id: x.id, ...x.data() })), players: d.docs.map(x => ({ id: x.id, ...x.data() })) };
+        const [a, b, c, d, tr] = await Promise.all(['tournaments', 'matches', 'sports', 'players', 'trainingMatches'].map(n => getDocs(collection(db, n)).catch(() => ({ docs: [] }))));
+        const data = { exportedAt: new Date().toISOString(), tournaments: a.docs.map(x => ({ id: x.id, ...x.data() })), matches: b.docs.map(x => ({ id: x.id, ...x.data() })), sports: c.docs.map(x => ({ id: x.id, ...x.data() })), players: d.docs.map(x => ({ id: x.id, ...x.data() })), trainingMatches: tr.docs.map(x => ({ id: x.id, ...x.data() })) };
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
         link.download = `elite-arena-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -655,6 +799,13 @@ document.addEventListener('submit', async e => {
         const data = { tid: t.id, aId: v.aId, bId: v.bId, round: v.round.trim(), when: v.when, aScore, bScore, detail: v.detail.trim(), status: v.status, winner: v.status === 'completed' ? (v.winner || autoWinner(aScore, bScore)) : '' };
         if (id) await updateDoc(doc(db, 'matches', id), data); else await addDoc(collection(db, 'matches'), { ...data, roundNo: 99, created: Date.now() });
         closeModal(); break;
+      }
+      case 'training': {
+        const fd = new FormData(f), aIds = fd.getAll('a'), bIds = fd.getAll('b');
+        if (!aIds.length || !bIds.length) return toast('Dono teams me kam se kam 1 player chuniye', true);
+        if (aIds.some(x => bIds.includes(x))) return toast('Ek player dono teams me nahi ho sakta', true);
+        await addDoc(collection(db, 'trainingMatches'), { sport: v.sport, date: v.date, aIds, bIds, aScore: 0, bScore: 0, events: [], status: 'scheduled', winner: '', created: Date.now() });
+        closeModal(); toast('Training match created'); break;
       }
       case 'finish': {
         const rows = standings(t, leagueOf(t)), champ = rows.find(r => r.id === v.champ) || rows[0];

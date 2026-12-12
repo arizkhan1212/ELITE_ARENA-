@@ -31,7 +31,7 @@ export function playerStats(pid, matches, tours) {
   const byId = {};
   for (const t of tours) byId[t.id] = t;
   for (const m of matches) {
-    if (m.status !== 'completed' || !Array.isArray(m.events)) continue;
+    if (m.status !== 'completed' || !Array.isArray(m.events) || m.bye) continue;
     const t = byId[m.tid];
     if (!t) continue;
     const side = sideOfPid(m, t, pid);
@@ -46,4 +46,26 @@ export function playerStats(pid, matches, tours) {
     }
   }
   return { tot, rows: Object.values(rows) };
+}
+
+// Training matches ke stats (main stats se bilkul alag).
+// match: { aIds:[pid], bIds:[pid], events:[{side,pid,kind}], winner:'A'|'B'|'D'|'', status }
+export function trainingStats(matches) {
+  const rows = {};
+  const row = pid => rows[pid] || (rows[pid] = { pid, m: 0, w: 0, l: 0, pts: 0, won: 0, err: 0 });
+  for (const m of matches) {
+    if (m.status !== 'completed') continue;
+    for (const [ids, side] of [[m.aIds || [], 'A'], [m.bIds || [], 'B']]) {
+      for (const pid of ids) {
+        const r = row(pid); r.m++;
+        if (m.winner === side) r.w++; else if (m.winner === 'A' || m.winner === 'B') r.l++;
+      }
+    }
+    for (const e of m.events || []) {
+      if (!e.pid) continue;
+      const r = row(e.pid); r.pts++;
+      if (e.kind === 'won') r.won++; else r.err++;
+    }
+  }
+  return Object.values(rows);
 }

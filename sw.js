@@ -1,6 +1,6 @@
 // Simple service worker: app shell offline chalega, data hamesha Firebase se live aata hai.
-const CACHE = 'elite-arena-v1';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'firebase-config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'elite-arena-v2';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'stats.js', 'firebase-config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
