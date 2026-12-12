@@ -73,6 +73,11 @@ function standings(t, ms) {
   return Object.values(rows).sort((x, y) => y.pts - x.pts || y.w - x.w || (y.f - y.a) - (x.f - x.a) || x.name.localeCompare(y.name));
 }
 const autoWinner = (a, b) => a > b ? 'A' : b > a ? 'B' : 'D';
+const titles = id => S.tournaments.filter(t => t.status === 'completed' && t.championId &&
+  (t.teams || []).some(x => x.id === t.championId && (x.playerIds || []).includes(id))).length;
+const board = () => S.players.map(p => ({ p, st: playerStats(p.id, S.matches, S.tournaments).tot }))
+  .filter(x => x.st.m > 0)
+  .sort((a, b) => b.st.w - a.st.w || (b.st.w / b.st.m) - (a.st.w / a.st.m) || b.st.pts - a.st.pts);
 
 function compressImg(file) {
   return new Promise((res, rej) => {
@@ -153,6 +158,12 @@ function tourCard(t) {
     <span class="badge ${t.status}">${t.status}</span></a>`;
 }
 
+function viewLeaderboard() {
+  const rows = board().slice(0, 5);
+  if (!rows.length) return '<div class="card empty">Play a match to see the leaderboard</div>';
+  return rows.map((x, i) => `<a class="card lb" href="#/p/${x.p.id}"><span class="rank r${i + 1}">${i + 1}</span>${av(x.p, 'av-s')}<span class="lbn">${esc(x.p.name)}</span><span class="lbs">${x.st.w}W · ${x.st.l}L · ${x.st.pts} pts</span></a>`).join('');
+}
+
 function viewHome() {
   const live = S.matches.filter(m => m.status === 'live').map(m => { const t = tById(m.tid); return t ? matchCard(t, m, true) : ''; }).join('');
   const recent = S.tournaments.slice(0, 5).map(tourCard).join('');
@@ -160,6 +171,7 @@ function viewHome() {
   <h2>● Live Matches</h2>${live || '<div class="card empty">No match is live right now</div>'}
   <h2>Sports</h2><div class="sportgrid">${sports().map(s => `<a class="sport" href="#/tournaments" data-act="pickSport" data-id="${s.id}"><span class="ic">${s.icon}</span><span>${esc(s.name)}</span><small>${S.tournaments.filter(t => t.sport === s.id).length} tournaments</small></a>`).join('')}</div>
   ${S.admin ? `<div class="row"><button data-act="newSport">+ New Sport</button></div>` : ''}
+  <h2>🏆 Leaderboard</h2>${viewLeaderboard()}
   <h2>Players</h2><a class="card trow" href="#/players"><div><div class="nm">👥 Players & Profiles</div><div class="sub">Player stats, photos and tournament-wise records</div></div></a>
   <h2>Recent Tournaments</h2>${S.loaded ? (recent || '<div class="card empty">No tournaments yet</div>') : '<div class="loading">Loading…</div>'}`;
 }
@@ -181,7 +193,7 @@ function viewTournament(id) {
   if (!t) return S.loaded ? '<div class="card empty">Tournament not found</div>' : '<div class="loading">Loading…</div>';
   const sp = sportOf(t.sport), ms = tm(t), bad = usesPoints(t);
   const head = `<div class="bar" style="margin-top:8px"><div><h2 style="margin:6px 0">${sp.icon} ${esc(t.name)}</h2><div class="sub">${esc(sp.name)} · Win ${t.ptsWin ?? 2} / Draw ${t.ptsDraw ?? 1} / Loss ${t.ptsLoss ?? 0} pts</div></div><span class="badge ${t.status}">${t.status}</span></div>
-  ${t.status === 'completed' ? `<div class="card gold champ"><div class="tr">🏆</div><div class="sub">CHAMPION</div><h3>${esc(t.championName || '')}</h3></div>` : ''}
+  ${t.status === 'completed' ? `<div class="card gold champ pop"><div class="tr">🏆</div><div class="sub">CHAMPION</div><h3>${esc(t.championName || '')}</h3></div>` : ''}
   ${S.admin ? `<div class="row">${t.status !== 'completed' ? `<button class="sm gold" data-act="finishTour">🏆 Tournament Complete</button>` : `<button class="sm" data-act="reopenTour">Reopen</button>`}<button class="sm" data-act="editTour">Edit Info</button><button class="sm danger" data-act="delTour">Delete</button></div>` : ''}
   <div class="tabs">${['matches', 'table', 'teams'].map(k => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${{ matches: 'Matches', table: 'Points Table', teams: 'Teams' }[k]}</button>`).join('')}</div>`;
   let body = '';
@@ -217,6 +229,10 @@ function viewProfile(id) {
   const pct = tot.m ? Math.round(tot.w / tot.m * 100) : 0;
   const recent = S.matches.filter(m => m.status === 'completed' && tById(m.tid) && sideOfPid(m, tById(m.tid), id))
     .sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 10);
+  const formDots = recent.slice(0, 5).reverse().map(m => {
+    const side = sideOfPid(m, tById(m.tid), id), won = m.winner === side;
+    return `<span class="fd ${won ? 'f-w' : 'f-l'}">${won ? 'W' : 'L'}</span>`;
+  }).join('');
   return `<div class="pprof">${av(p, 'av av-big')}<h2 style="margin:4px 0">${esc(p.name)}</h2>
     ${S.admin ? `<div class="row"><button class="sm" data-act="editPlayer" data-id="${id}">Edit</button><button class="sm danger" data-act="delPlayer" data-id="${id}">Delete</button></div>` : ''}</div>
     <div class="statgrid">
@@ -227,7 +243,9 @@ function viewProfile(id) {
       <div class="stat"><b>${tot.pts}</b><small>Total Points</small></div>
       <div class="stat"><b>${tot.won}</b><small>Points Won</small></div>
       <div class="stat"><b>${tot.err}</b><small>Error Points</small></div>
+      <div class="stat"><b>${titles(id)}</b><small>Titles 🏆</small></div>
     </div>
+    <h2>Form (last 5)</h2><div class="form">${formDots || '<span class="note">No matches yet</span>'}</div>
     <h2>Tournament-wise</h2>
     ${st.rows.length ? `<div class="card"><table><tr><th class="l">TOURNAMENT</th><th>M</th><th>W</th><th>L</th><th>PTS</th></tr>
       ${st.rows.map(r => `<tr><td class="l">${esc(r.name)}</td><td>${r.m}</td><td>${r.w}</td><td>${r.l}</td><td class="pts">${r.pts}</td></tr>`).join('')}</table></div>` : '<div class="card empty">No completed matches yet</div>'}
@@ -418,6 +436,7 @@ document.addEventListener('click', async e => {
         if (m.status === 'completed') return toast('Match is complete. Reopen it first', true);
         const side = sideOfPid(m, tt, el.dataset.pid);
         if (!side) return toast('This player is not in this match', true);
+        navigator.vibrate?.(25);
         await savePoints(m, applyPoint(m.events || [], side, el.dataset.pid, el.dataset.kind)); break;
       }
       case 'undo': {
