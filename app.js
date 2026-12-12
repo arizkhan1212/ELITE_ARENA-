@@ -25,7 +25,7 @@ const DEFAULT_SPORTS = [
   { id: 'volleyball', name: 'Volleyball', icon: '🏐' }
 ];
 
-const S = { user: null, admin: false, customSports: [], tournaments: [], players: [], matches: [], tab: 'matches', filter: 'all', loaded: false, pLoaded: false, mLoaded: false };
+const S = { user: null, admin: false, customSports: [], tournaments: [], players: [], matches: [], tab: 'matches', sportTab: 'tours', filter: 'all', loaded: false, pLoaded: false, mLoaded: false };
 
 /* ---------- helpers ---------- */
 const sports = () => [...DEFAULT_SPORTS, ...S.customSports.filter(c => !DEFAULT_SPORTS.some(d => d.id === c.id))];
@@ -73,7 +73,7 @@ function standings(t, ms) {
   return Object.values(rows).sort((x, y) => y.pts - x.pts || y.w - x.w || (y.f - y.a) - (x.f - x.a) || x.name.localeCompare(y.name));
 }
 const autoWinner = (a, b) => a > b ? 'A' : b > a ? 'B' : 'D';
-const titles = id => S.tournaments.filter(t => t.status === 'completed' && t.championId &&
+const titles = (id, sport) => S.tournaments.filter(t => (!sport || t.sport === sport) && t.status === 'completed' && t.championId &&
   (t.teams || []).some(x => x.id === t.championId && (x.playerIds || []).includes(id))).length;
 const board = () => S.players.map(p => ({ p, st: playerStats(p.id, S.matches, S.tournaments).tot }))
   .filter(x => x.st.m > 0)
@@ -158,10 +158,29 @@ function tourCard(t) {
     <span class="badge ${t.status}">${t.status}</span></a>`;
 }
 
-function viewLeaderboard() {
-  const rows = board().slice(0, 5);
-  if (!rows.length) return '<div class="card empty">Play a match to see the leaderboard</div>';
-  return rows.map((x, i) => `<a class="card lb" href="#/p/${x.p.id}"><span class="rank r${i + 1}">${i + 1}</span>${av(x.p, 'av-s')}<span class="lbn">${esc(x.p.name)}</span><span class="lbs">${x.st.w}W · ${x.st.l}L · ${x.st.pts} pts</span></a>`).join('');
+function viewSport(id) {
+  const sp = sportOf(id), tours = S.tournaments.filter(t => t.sport === id);
+  const done = tours.filter(t => t.status === 'completed').length;
+  const liveT = tours.filter(t => t.status !== 'completed' && (t.status === 'live' || tm(t).some(m => m.status === 'live')));
+  const liveM = S.matches.filter(m => m.status === 'live' && tours.some(t => t.id === m.tid));
+  const tab = S.sportTab || 'tours';
+  const tabs = `<div class="tabs">${[['tours', 'Tournaments'], ['players', 'Players & Stats']].map(([k, l]) =>
+    `<button class="${tab === k ? 'on' : ''}" data-act="stab" data-id="${k}">${l}</button>`).join('')}</div>`;
+  let body = '';
+  if (tab === 'tours') {
+    body = (S.admin ? `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="newTourSport" data-id="${id}">+ New Tournament</button></div>` : '') +
+      (tours.map(tourCard).join('') || `<div class="card empty">No ${esc(sp.name)} tournaments yet</div>`);
+  } else {
+    body = S.players.map(p => ({ p, st: playerStats(p.id, S.matches, tours).tot })).filter(x => x.st.m > 0)
+      .sort((x, y) => y.st.w - x.st.w || (y.st.w / y.st.m) - (x.st.w / x.st.m) || y.st.pts - x.st.pts)
+      .map((x, i) => `<a class="card lb" href="#/s/${id}/p/${x.p.id}"><span class="rank ${i < 3 ? 'r' + (i + 1) : ''}">${i + 1}</span>${av(x.p, 'av-s')}<span class="lbn">${esc(x.p.name)}</span><span class="lbs">${x.st.w}W · ${x.st.l}L · ${x.st.pts} pts</span></a>`).join('')
+      || `<div class="card empty">No ${esc(sp.name)} players yet. Stats appear after matches are played.</div>`;
+  }
+  const live = liveM.length ? `<h2>🔴 Live now</h2>${liveM.map(m => matchCard(tById(m.tid), m, true)).join('')}`
+    : `<h2>Live</h2><div class="card empty">No match is live right now</div>`;
+  return `<div class="sporthead"><span class="ic">${sp.icon}</span><div><h2 style="margin:0">${esc(sp.name)}</h2>
+    <div class="sub">${tours.length} tournaments · ${done} completed · ${liveT.length} live</div></div></div>
+    ${live}${tabs}${body}`;
 }
 
 function viewHome() {
@@ -169,9 +188,8 @@ function viewHome() {
   const recent = S.tournaments.slice(0, 5).map(tourCard).join('');
   return `<div class="hero"><h1>ELITE ARENA</h1><p>COMPETE. CONQUER. DOMINATE.</p></div>
   <h2>● Live Matches</h2>${live || '<div class="card empty">No match is live right now</div>'}
-  <h2>Sports</h2><div class="sportgrid">${sports().map(s => `<a class="sport" href="#/tournaments" data-act="pickSport" data-id="${s.id}"><span class="ic">${s.icon}</span><span>${esc(s.name)}</span><small>${S.tournaments.filter(t => t.sport === s.id).length} tournaments</small></a>`).join('')}</div>
+  <h2>Sports</h2><div class="sportgrid">${sports().map(s => `<a class="sport" href="#/s/${s.id}"><span class="ic">${s.icon}</span><span>${esc(s.name)}</span><small>${S.tournaments.filter(t => t.sport === s.id).length} tournaments</small></a>`).join('')}</div>
   ${S.admin ? `<div class="row"><button data-act="newSport">+ New Sport</button></div>` : ''}
-  <h2>🏆 Leaderboard</h2>${viewLeaderboard()}
   <h2>Players</h2><a class="card trow" href="#/players"><div><div class="nm">👥 Players & Profiles</div><div class="sub">Player stats, photos and tournament-wise records</div></div></a>
   <h2>Recent Tournaments</h2>${S.loaded ? (recent || '<div class="card empty">No tournaments yet</div>') : '<div class="loading">Loading…</div>'}`;
 }
@@ -198,10 +216,10 @@ function viewTournament(id) {
   <div class="tabs">${['matches', 'table', 'teams'].map(k => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${{ matches: 'Matches', table: 'Points Table', teams: 'Teams' }[k]}</button>`).join('')}</div>`;
   let body = '';
   if (S.tab === 'matches') {
-    body = (S.admin ? `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="newMatch">+ Match</button><button class="sm" data-act="fixtures">Auto Fixtures</button></div>` : '') +
-      (ms.map(m => matchCard(t, m)).join('') || '<div class="card empty">No matches yet</div>');
+    body = (S.admin ? `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="newMatch">+ Match</button><button class="sm" data-act="fixtures">Auto Fixtures</button></div>` : '') + stageButtons(t, ms) +
+      (ms.filter(m => !m.bye).map(m => matchCard(t, m)).join('') || '<div class="card empty">No matches yet</div>');
   } else if (S.tab === 'table') {
-    const rows = t.status === 'completed' && t.finalStandings ? t.finalStandings : standings(t, ms);
+    const rows = t.status === 'completed' && t.finalStandings ? t.finalStandings : standings(t, leagueOf(t));
     body = `<div class="card"><table><tr><th class="l">#  TEAM</th><th>P</th><th>W</th><th>D</th><th>L</th><th>+/−</th><th>PTS</th></tr>
       ${rows.map((r, i) => `<tr class="${i === 0 ? 'first' : ''}"><td class="l">${i + 1}. ${esc(r.name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.f - r.a}</td><td class="pts">${r.pts}</td></tr>`).join('') || '<tr><td colspan="7">Add teams</td></tr>'}</table></div>
       <div class="note">The table is built only from completed matches. Everything is calculated automatically.</div>`;
@@ -214,26 +232,24 @@ function viewTournament(id) {
 }
 
 function viewPlayers() {
-  const list = S.players.map(p => {
-    const s = playerStats(p.id, S.matches, S.tournaments).tot;
-    return `<a class="card trow" href="#/p/${p.id}"><div class="pl">${av(p)}<div><div class="nm">${esc(p.name)}</div><div class="sub">${s.m} matches · ${s.w} wins · ${s.l} losses · ${s.pts} pts</div></div></div></a>`;
-  }).join('');
   return `<div class="bar" style="margin-top:8px"><h2 style="margin:8px 0">👥 Players</h2>${S.admin ? `<button class="gold sm" data-act="newPlayer">+ New Player</button>` : ''}</div>
-    ${S.pLoaded ? (list || '<div class="card empty">No players yet. Admin can add a new player.</div>') : '<div class="loading">Loading…</div>'}`;
+    <p class="note">Players yahan ek baar add hote hain. Stats har sport ke page par dikhte hain.</p>
+    ${S.pLoaded ? (S.players.map(p => `<div class="card trow"><div class="pl">${av(p)}<div class="nm">${esc(p.name)}</div></div>${S.admin ? `<button class="sm" data-act="editPlayer" data-id="${p.id}">Edit</button>` : ''}</div>`).join('') || '<div class="card empty">No players yet</div>') : '<div class="loading">Loading…</div>'}`;
 }
 
-function viewProfile(id) {
+function viewProfile(id, sportId) {
   const p = pById(id);
   if (!p) return S.pLoaded ? '<div class="card empty">Player not found</div>' : '<div class="loading">Loading…</div>';
-  const st = playerStats(id, S.matches, S.tournaments), tot = st.tot;
+  const scope = sportId ? S.tournaments.filter(t => t.sport === sportId) : S.tournaments;
+  const st = playerStats(id, S.matches, scope), tot = st.tot;
   const pct = tot.m ? Math.round(tot.w / tot.m * 100) : 0;
-  const recent = S.matches.filter(m => m.status === 'completed' && tById(m.tid) && sideOfPid(m, tById(m.tid), id))
+  const recent = S.matches.filter(m => m.status === 'completed' && !m.bye && scope.some(t => t.id === m.tid) && sideOfPid(m, tById(m.tid), id))
     .sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 10);
   const formDots = recent.slice(0, 5).reverse().map(m => {
     const side = sideOfPid(m, tById(m.tid), id), won = m.winner === side;
     return `<span class="fd ${won ? 'f-w' : 'f-l'}">${won ? 'W' : 'L'}</span>`;
   }).join('');
-  return `<div class="pprof">${av(p, 'av av-big')}<h2 style="margin:4px 0">${esc(p.name)}</h2>
+  return `${sportId ? `<a class="backlink" href="#/s/${sportId}">← ${esc(sportOf(sportId).name)}</a>` : ''}<div class="pprof">${av(p, 'av av-big')}<h2 style="margin:4px 0">${esc(p.name)}</h2>
     ${S.admin ? `<div class="row"><button class="sm" data-act="editPlayer" data-id="${id}">Edit</button><button class="sm danger" data-act="delPlayer" data-id="${id}">Delete</button></div>` : ''}</div>
     <div class="statgrid">
       <div class="stat"><b>${tot.m}</b><small>Matches</small></div>
@@ -243,7 +259,7 @@ function viewProfile(id) {
       <div class="stat"><b>${tot.pts}</b><small>Total Points</small></div>
       <div class="stat"><b>${tot.won}</b><small>Points Won</small></div>
       <div class="stat"><b>${tot.err}</b><small>Error Points</small></div>
-      <div class="stat"><b>${titles(id)}</b><small>Titles 🏆</small></div>
+      <div class="stat"><b>${titles(id, sportId)}</b><small>Titles 🏆</small></div>
     </div>
     <h2>Form (last 5)</h2><div class="form">${formDots || '<span class="note">No matches yet</span>'}</div>
     <h2>Tournament-wise</h2>
@@ -264,16 +280,16 @@ function viewAdmin() {
 }
 
 function render() {
-  const [, page, id] = (location.hash || '#/').slice(1).split('/');
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (page === 't' ? 'tournaments' : page || 'home')));
+  const [, page, id, sub, sid] = (location.hash || '#/').slice(1).split('/');
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (page === 't' ? 'tournaments' : page === 's' ? 'home' : page || 'home')));
   document.getElementById('navAdmin').innerHTML = `<i>${S.admin ? '⚙' : '🔑'}</i>${S.admin ? 'Admin' : 'Login'}`;
   if (document.querySelector('#modal:not(.hidden)') && document.activeElement?.closest?.('#modal')) return; // modal khula ho to re-render mat karo
   const keep = window.scrollY;
-  $app.innerHTML = page === 't' ? viewTournament(id) : page === 'p' ? viewProfile(id) : page === 'players' ? viewPlayers()
+  $app.innerHTML = page === 't' ? viewTournament(id) : page === 's' ? (sub === 'p' ? viewProfile(sid, id) : viewSport(id)) : page === 'players' ? viewPlayers()
     : page === 'tournaments' ? viewList(false) : page === 'history' ? viewList(true) : page === 'admin' ? viewAdmin() : viewHome();
   window.scrollTo(0, keep);
 }
-window.addEventListener('hashchange', () => { S.tab = 'matches'; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { S.tab = 'matches'; S.sportTab = 'tours'; render(); window.scrollTo(0, 0); });
 
 /* ---------- modals ---------- */
 const modal = document.getElementById('modal');
@@ -292,14 +308,16 @@ document.addEventListener('change', e => {
   document.querySelectorAll('.f-gen').forEach(x => x.classList.toggle('hidden', bad));
 });
 
-function formTournament(t) {
-  const bad = t ? isBad(t) : true;
+function formTournament(t, preset) {
+  const sel = t ? t.sport : (preset || 'badminton');
+  const bad = sel === 'badminton';
   openModal(`<h3>${t ? 'Tournament Edit' : 'New Tournament'}</h3><form data-form="tour" data-id="${t?.id || ''}">
     <label>Tournament name</label><input name="name" required value="${esc(t?.name || '')}" placeholder="e.g. Winter Cup 2026">
-    <label>Sport</label><select name="sport" ${t ? 'disabled' : ''}>${sports().map(s => `<option value="${s.id}" ${(t ? t.sport : 'badminton') === s.id ? 'selected' : ''}>${s.icon} ${esc(s.name)}</option>`).join('')}</select>
+    <label>Sport</label><select name="sport" ${t ? 'disabled' : ''}>${sports().map(s => `<option value="${s.id}" ${sel === s.id ? 'selected' : ''}>${s.icon} ${esc(s.name)}</option>`).join('')}</select>
     ${t ? '' : `<div class="f-bad ${bad ? '' : 'hidden'}">
         <label>Number of teams</label><select name="nteams">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${n === 2 ? 'selected' : ''}>${n} team${n > 1 ? 's' : ''}</option>`).join('')}</select>
-        <p class="hint">Next, you will name each team and tap its players.</p>
+        <label>Tournament format</label><select name="fmt"><option value="league" selected>League only</option><option value="league+sf">League + Semi-finals + Final</option><option value="league+final">League + Final (top 2) + 3rd-place match (bottom 2)</option><option value="ko">Knockout (Semi-finals + Final)</option><option value="ko68">Knockout for 6–8 players (single elimination)</option></select>
+        <p class="hint">Next, you will name each team and tap its players. Semi-finals need exactly 4 teams.</p>
       </div>
       <div class="f-gen ${bad ? 'hidden' : ''}"><label>Teams (one per line). Format: Team name | player1, player2</label><textarea name="teams" placeholder="Royal Kings | Rahul, Amit&#10;Gold Eagles | Sam, Vikas"></textarea></div>
       <label class="check"><input type="checkbox" name="fixtures" checked> Create automatic fixtures (round robin) between all teams</label>`}
@@ -337,7 +355,9 @@ function formPlayer(p) {
 let W = null;
 function startWizard(v, pts) {
   if (!S.players.length) return toast('Pehle 👥 Players se players add kijiye', true);
-  W = { name: v.name.trim(), pts, fixtures: !!v.fixtures, i: 0,
+  if ((v.fmt === 'league+sf' || v.fmt === 'league+final' || v.fmt === 'ko') && +v.nteams !== 4) return toast('Semi-finals ke liye exactly 4 teams chahiye', true);
+  if (v.fmt === 'ko68' && (+v.nteams < 6 || +v.nteams > 8)) return toast('Is format ke liye 6 se 8 players/teams chahiye', true);
+  W = { name: v.name.trim(), pts, format: v.fmt || 'league', fixtures: !!v.fixtures, i: 0,
     teams: Array.from({ length: +(v.nteams || 2) }, () => ({ name: '', size: 2, players: [] })) };
   renderWizard();
 }
@@ -422,10 +442,55 @@ document.addEventListener('click', async e => {
           const players = x.players.map(pName).join(' + ');
           return { id: uid(), name: x.name.trim() || players, players, playerIds: [...x.players] };
         });
-        const ref = await addDoc(collection(db, 'tournaments'), { name: W.name, sport: 'badminton', status: 'upcoming', teams, created: Date.now(), ...W.pts });
-        if (W.fixtures && teams.length > 1) await createFixtures(ref.id, teams.map(x => x.id), 0);
+        const ref = await addDoc(collection(db, 'tournaments'), { name: W.name, sport: 'badminton', status: 'upcoming', teams, created: Date.now(), format: W.format, ...W.pts });
+        const ids = teams.map(x => x.id);
+        if (W.format === 'ko68') await createKo68(ref.id, ids);
+        else if (W.fixtures && ids.length > 1) {
+          if (W.format === 'ko') {
+            await addMatch(ref.id, ids[0], ids[3], 'semi', 'Semi Final 1', 100);
+            await addMatch(ref.id, ids[1], ids[2], 'semi', 'Semi Final 2', 101);
+          } else await createFixtures(ref.id, ids, 0);
+        }
         W = null; closeModal(); location.hash = '#/t/' + ref.id; toast('Tournament created'); break;
       }
+      case 'mkSemi': {
+        const r = t.format === 'ko' ? (t.teams || []).map(x => x.id) : standings(t, leagueOf(t)).map(x => x.id);
+        if (r.length < 4) return toast('Semi-finals ke liye 4 teams chahiye', true);
+        await addMatch(t.id, r[0], r[3], 'semi', 'Semi Final 1', 100);
+        await addMatch(t.id, r[1], r[2], 'semi', 'Semi Final 2', 101);
+        toast('Semi-finals ban gaye'); break;
+      }
+      case 'mkKoNext': {
+        const ko = tm(t).filter(m => m.stage === 'ko' || m.stage === 'final');
+        const last = Math.max(...ko.map(m => m.roundNo));
+        const cur = ko.filter(m => m.roundNo === last).sort((a, b) => (a.slot || 0) - (b.slot || 0));
+        if (!cur.every(m => m.status === 'completed')) return toast('Is round ki saari matches complete honi chahiye', true);
+        const w = cur.map(m => m.winner === 'A' ? m.aId : m.bId);
+        if (w.length < 2) return toast('Tournament already khatam hai', true);
+        const count = w.length / 2;
+        for (let i = 0; i < w.length; i += 2) {
+          await addDoc(collection(db, 'matches'), { tid: t.id, aId: w[i], bId: w[i + 1], stage: count === 1 ? 'final' : 'ko',
+            round: count === 1 ? 'Final' : count === 2 ? 'Semi-final' : 'Quarter-final', roundNo: last + 1, slot: i / 2,
+            aScore: 0, bScore: 0, winner: '', events: [], detail: '', when: '', status: 'scheduled', created: Date.now() + i });
+        }
+        toast('Next round ban gaya'); break;
+      }
+      case 'mkTop': {
+        const r = standings(t, leagueOf(t)).map(x => x.id);
+        if (r.length < 4) return toast('4 teams chahiye', true);
+        await addMatch(t.id, r[0], r[1], 'final', 'Final', 102);
+        await addMatch(t.id, r[2], r[3], 'third', '3rd Place Match', 103);
+        toast('Final aur 3rd-place match ban gaye'); break;
+      }
+      case 'mkFinal': {
+        const semis = tm(t).filter(m => m.stage === 'semi');
+        if (semis.length !== 2 || !semis.every(m => m.status === 'completed')) return toast('Dono semi-finals complete hone chahiye', true);
+        const win = m => m.winner === 'A' ? m.aId : m.bId;
+        await addMatch(t.id, win(semis[0]), win(semis[1]), 'final', 'Final', 102);
+        toast('Final ban gaya'); break;
+      }
+      case 'stab': S.sportTab = id; render(); break;
+      case 'newTourSport': formTournament(undefined, id); break;
       case 'newSport': openModal(`<h3>New Sport</h3><form data-form="sport"><label>Naam</label><input name="name" required placeholder="Kabaddi"><label>Emoji icon</label><input name="icon" value="🏅" maxlength="4"><div class="row"><button class="gold">Save</button>${cancelBtn}</div></form>`); break;
       case 'score': {
         const m = matchById(id), f = el.dataset.side === 'a' ? 'aScore' : 'bScore';
@@ -467,8 +532,10 @@ document.addEventListener('click', async e => {
         await createFixtures(t.id, t.teams.map(x => x.id), ms.length ? 100 : 0); toast('Fixtures created'); break;
       }
       case 'finishTour': {
-        const rows = standings(t, tm(t));
-        openModal(`<h3>Tournament Complete</h3><form data-form="finish"><p class="note">The top team in the table will be the champion. You can change it if you like.</p><label>Champion</label><select name="champ">${rows.map(r => `<option value="${r.id}">${esc(r.name)} (${r.pts} pts)</option>`).join('')}</select><div class="row"><button class="gold">Complete & save to history</button>${cancelBtn}</div></form>`); break;
+        const rows = standings(t, leagueOf(t));
+        const fin = tm(t).find(m => m.stage === 'final' && m.status === 'completed');
+        const champId = fin ? (fin.winner === 'A' ? fin.aId : fin.bId) : rows[0]?.id;
+        openModal(`<h3>Tournament Complete</h3><form data-form="finish"><p class="note">The top team in the table will be the champion. You can change it if you like.</p><label>Champion</label><select name="champ">${rows.map(r => `<option value="${r.id}" ${r.id === champId ? 'selected' : ''}>${esc(r.name)} (${r.pts} pts)</option>`).join('')}</select><div class="row"><button class="gold">Complete & save to history</button>${cancelBtn}</div></form>`); break;
       }
       case 'reopenTour': await updateDoc(doc(db, 'tournaments', t.id), { status: 'live', championId: null, championName: null, finalStandings: null }); break;
       case 'delTour': {
@@ -489,10 +556,49 @@ document.addEventListener('click', async e => {
   } catch (err) { fail(err); }
 });
 
+const addMatch = (tid, aId, bId, stage, round, roundNo) => addDoc(collection(db, 'matches'),
+  { tid, aId, bId, stage, round, roundNo, aScore: 0, bScore: 0, status: 'scheduled', winner: '', events: [], detail: '', when: '', created: Date.now() });
+const leagueOf = t => tm(t).filter(m => (m.stage || 'league') === 'league');
+
+function stageButtons(t, ms) {
+  if (!S.admin || !t.format || t.format === 'league') return '';
+  const league = ms.filter(m => (m.stage || 'league') === 'league');
+  const semis = ms.filter(m => m.stage === 'semi'), fin = ms.filter(m => m.stage === 'final');
+  if (t.format === 'ko68') {
+    const ko = ms.filter(m => m.stage === 'ko' || m.stage === 'final');
+    if (!ko.length) return '';
+    const last = Math.max(...ko.map(m => m.roundNo));
+    const cur = ko.filter(m => m.roundNo === last);
+    return cur.length > 1 && cur.every(m => m.status === 'completed')
+      ? `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="mkKoNext">Next round</button></div>` : '';
+  }
+  let h = '';
+  if (!semis.length && (t.format === 'ko' || (league.length && league.every(m => m.status === 'completed'))))
+    h += `<button class="sm gold" data-act="mkSemi">Create Semi-finals</button>`;
+  if (t.format === 'league+final' && league.length && league.every(m => m.status === 'completed') && !fin.length)
+    return `<div class="row" style="margin:0 0 12px"><button class="sm gold" data-act="mkTop">Create Final (1st vs 2nd) + 3rd-place match (3rd vs 4th)</button></div>`;
+  if (semis.length === 2 && semis.every(m => m.status === 'completed') && !fin.length)
+    h += `<button class="sm gold" data-act="mkFinal">Create Final</button>`;
+  return h ? `<div class="row" style="margin:0 0 12px">${h}</div>` : '';
+}
+
+// 6-8 teams: 8 seed bracket, seeds above team count get a bye (auto-win)
+async function createKo68(tid, ids) {
+  const seeds = [[1, 8], [4, 5], [2, 7], [3, 6]], n = ids.length;
+  for (let i = 0; i < seeds.length; i++) {
+    const [x, y] = seeds[i];
+    const a = ids[x - 1], b = y <= n ? ids[y - 1] : null;
+    const base = { tid, aId: a, bId: b, stage: 'ko', round: 'Quarter-final', roundNo: 200, slot: i,
+      aScore: 0, bScore: 0, winner: '', events: [], detail: '', when: '', created: Date.now() + i };
+    if (b) await addDoc(collection(db, 'matches'), { ...base, status: 'scheduled' });
+    else await addDoc(collection(db, 'matches'), { ...base, bye: true, round: 'Bye', status: 'completed', winner: 'A' });
+  }
+}
+
 async function createFixtures(tid, ids, offset) {
   const b = writeBatch(db); let n = 0;
   roundRobin(ids).forEach((pairs, r) => pairs.forEach(([a, bb]) => {
-    b.set(doc(collection(db, 'matches')), { tid, aId: a, bId: bb, aScore: 0, bScore: 0, status: 'scheduled', winner: '', events: [], round: `Round ${r + 1}`, roundNo: offset + r + 1, detail: '', when: '', created: Date.now() + n++ });
+    b.set(doc(collection(db, 'matches')), { tid, aId: a, bId: bb, aScore: 0, bScore: 0, status: 'scheduled', winner: '', events: [], stage: 'league', round: `League R${r + 1}`, roundNo: offset + r + 1, detail: '', when: '', created: Date.now() + n++ });
   }));
   await b.commit();
 }
@@ -551,7 +657,7 @@ document.addEventListener('submit', async e => {
         closeModal(); break;
       }
       case 'finish': {
-        const rows = standings(t, tm(t)), champ = rows.find(r => r.id === v.champ);
+        const rows = standings(t, leagueOf(t)), champ = rows.find(r => r.id === v.champ) || rows[0];
         await updateDoc(doc(db, 'tournaments', t.id), { status: 'completed', championId: champ.id, championName: champ.name, finalStandings: rows, completedAt: Date.now() });
         closeModal(); toast('🏆 Saved to history'); break;
       }
