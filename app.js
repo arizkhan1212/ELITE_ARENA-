@@ -129,17 +129,17 @@ onAuthStateChanged(auth, async u => {
 /* ---------- views ---------- */
 function pointPad(t, m) {
   const cnt = playerCounts(m.events || []);
-  const side = tid => {
+  const side = (tid, L) => {
     const team = (t.teams || []).find(x => x.id === tid);
-    return `<div class="sd-h">${esc(team?.name || '—')}</div>` + (team?.playerIds || []).map(pid => {
+    return `<div class="sd-h">${dotFor(m, L)}${esc(team?.name || '—')}</div>` + (team?.playerIds || []).map(pid => {
       const c = cnt[pid] || { won: 0, err: 0 };
       return `<div class="prow"><span class="pname">${av(pById(pid), 'av-s')}${esc(pName(pid))}<span class="cnt">P ${c.won} · E ${c.err}</span></span>
        <span class="pbtns"><button class="sm gold" data-act="pt" data-id="${m.id}" data-pid="${pid}" data-kind="won">✚ Point won</button>
        <button class="sm danger" data-act="pt" data-id="${m.id}" data-pid="${pid}" data-kind="err">✖ Error</button></span></div>`;
     }).join('');
   };
-  return `<div class="pad"><div class="hint">Tap ✚ for the player who won the point. Tap ✖ for the player who made the error. (P = points, E = errors)</div>
-    ${side(m.aId)}${side(m.bId)}${leadPanel(m.events || [], teamName(t, m.aId), teamName(t, m.bId))}
+  return `<div class="pad"><div class="hint">Tap ✚ for the player who won the point. Tap ✖ for the player who made the error. (P = points, E = errors, 🔴 = serve)</div>
+    ${serveChooser(m, 'matches', teamName(t, m.aId), teamName(t, m.bId))}${side(m.aId, 'A')}${side(m.bId, 'B')}${leadPanel(m.events || [], teamName(t, m.aId), teamName(t, m.bId))}
     <div class="row"><button class="sm" data-act="undo" data-id="${m.id}">↶ Last point undo</button>${(m.events || []).length ? `<button class="sm" data-act="endmatch" data-col="matches" data-id="${m.id}">✔ End match</button>` : ''}</div></div>`;
 }
 
@@ -156,7 +156,7 @@ function matchCard(t, m, showTour) {
   const go = bad ? ` data-go="#/m/${m.id}"` : '';
   return `<div class="card match ${m.status}">
     <div class="bar"${go}><span class="sub">${showTour ? esc(t.name) + ' · ' : ''}${esc(m.round || '')}</span><span class="badge ${m.status}">${m.status === 'live' ? '● LIVE' : m.status}</span></div>
-    <div class="scoreline"${go}><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${esc(A)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${esc(B)}</div></div>
+    <div class="scoreline"${go}><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${bad ? dotFor(m, 'A') : ''}${esc(A)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${bad ? dotFor(m, 'B') : ''}${esc(B)}</div></div>
     ${m.detail ? `<div class="detail">${esc(m.detail)}</div>` : ''}
     ${m.when ? `<div class="detail">${fmtWhen(m.when)}</div>` : ''}${metaLine(m, bad, tgt(m, t), mins(m, t), A, B)}${pad}${ad}${bad ? `<div class="tapnote"${go}>Match details ›</div>` : ''}</div>`;
 }
@@ -253,6 +253,14 @@ setInterval(() => {
   });
   if (S.admin) checkTimeUps(now);
 }, 1000);
+
+// Serve: jo point jeeta wahi agli serve karta hai. Pehle point se pehle admin "pehli serve" chunta hai.
+const SDOT = '<span class="sdot" title="Serve"></span>';
+const serverOf = m => (m.events || []).length ? m.events[m.events.length - 1].side : (m.firstServer || null);
+const dotFor = (m, L) => (m.status !== 'completed' && serverOf(m) === L) ? SDOT : '';
+const serveChooser = (m, col, aName, bName) => (m.events || []).length ? '' :
+  `<div class="srv"><span class="hint">Pehli serve kiski?</span>${[['A', aName], ['B', bName]].map(([L, n]) =>
+    `<button type="button" class="sm ${m.firstServer === L ? 'gold' : ''}" data-act="setserve" data-col="${col}" data-id="${m.id}" data-side="${L}">${m.firstServer === L ? SDOT.replace('sdot', 'sdot" style="background:#fff') : ''}${esc(n)}</button>`).join('')}</div>`;
 
 // Player stats table (Home, sport page, training: sab jagah same)
 function statsTable(rows) {
@@ -407,6 +415,7 @@ function viewProfile(id, sportId) {
 const trById = id => S.training.find(m => m.id === id);
 const trSide = (m, pid) => (m.aIds || []).includes(pid) ? 'A' : (m.bIds || []).includes(pid) ? 'B' : null;
 const trNames = ids => (ids || []).map(pName).join(' + ') || '—';
+const trTeam = (m, L) => (L === 'A' ? m.aName : m.bName) || trNames(L === 'A' ? m.aIds : m.bIds);
 
 async function saveTrPoints(m, ev) {
   const target = tgt(m), sc = scoreOf(ev), over = sc.A >= target || sc.B >= target;
@@ -420,15 +429,15 @@ async function saveTrPoints(m, ev) {
 
 function trCard(m) {
   const sp = sportOf(m.sport), bad = m.sport === 'badminton', done = m.status === 'completed';
-  const target = tgt(m), mn = mins(m), A = trNames(m.aIds), B = trNames(m.bIds), cnt = playerCounts(m.events || []);
+  const target = tgt(m), mn = mins(m), A = trTeam(m, 'A'), B = trTeam(m, 'B'), cnt = playerCounts(m.events || []);
   const side = (ids, label) => `<div class="sd-h">${label}</div>` + (ids || []).map(pid => {
     const c = cnt[pid] || { won: 0, err: 0 };
     return `<div class="prow"><span class="pname">${av(pById(pid), 'av-s')}${esc(pName(pid))}<span class="cnt">P ${c.won} · E ${c.err}</span></span>
      <span class="pbtns"><button class="sm gold" data-act="trpt" data-id="${m.id}" data-pid="${pid}" data-kind="won">✚ Point won</button>
      <button class="sm danger" data-act="trpt" data-id="${m.id}" data-pid="${pid}" data-kind="err">✖ Error</button></span></div>`;
   }).join('');
-  const pad = S.admin && bad && !done ? `<div class="pad"><div class="hint">Tap ✚ for the player who won the point. Tap ✖ for the player who made the error. (P = points, E = errors)</div>
-    ${side(m.aIds, 'Team A')}${side(m.bIds, 'Team B')}${leadPanel(m.events || [], A, B)}
+  const pad = S.admin && bad && !done ? `<div class="pad"><div class="hint">Tap ✚ for the player who won the point. Tap ✖ for the player who made the error. (P = points, E = errors, 🔴 = serve)</div>
+    ${serveChooser(m, 'trainingMatches', A, B)}${side(m.aIds, dotFor(m, 'A') + esc(A))}${side(m.bIds, dotFor(m, 'B') + esc(B))}${leadPanel(m.events || [], A, B)}
     <div class="row"><button class="sm" data-act="trundo" data-id="${m.id}">↶ Last point undo</button>${(m.events || []).length ? `<button class="sm" data-act="endmatch" data-col="trainingMatches" data-id="${m.id}">✔ End match</button>` : ''}</div></div>` : '';
   const plus = S.admin && !bad && !done ? `<span class="plus">${['a', 'b'].map(sd => `<button data-act="trscore" data-id="${m.id}" data-side="${sd}" data-d="-1">−</button><button data-act="trscore" data-id="${m.id}" data-side="${sd}" data-d="1">+</button>`).join('<span style="width:8px"></span>')}</span>` : '';
   const ad = S.admin ? `<div class="row">${plus}
@@ -439,7 +448,7 @@ function trCard(m) {
   const go = ` data-go="#/tr/${m.id}"`;
   return `<div class="card match ${m.status}">
     <div class="bar"${go}><span class="sub">${sp.icon} ${esc(sp.name)} · <span class="tag">TRAINING</span></span><span class="badge ${m.status}">${m.status === 'live' ? '● LIVE' : m.status}</span></div>
-    <div class="scoreline"${go}><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${esc(A)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${esc(B)}</div></div>
+    <div class="scoreline"${go}><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${bad ? dotFor(m, 'A') : ''}${esc(A)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${bad ? dotFor(m, 'B') : ''}${esc(B)}</div></div>
     ${metaLine(m, bad, target, mn, A, B)}${pad}${ad}<div class="tapnote"${go}>Match details ›</div></div>`;
 }
 
@@ -453,7 +462,7 @@ function viewMatchDetail(kind, id) {
   const team = x => (t.teams || []).find(z => z.id === x);
   const aIds = kind === 'tr' ? (m.aIds || []) : (team(m.aId)?.playerIds || []);
   const bIds = kind === 'tr' ? (m.bIds || []) : (team(m.bId)?.playerIds || []);
-  const aName = kind === 'tr' ? trNames(aIds) : teamName(t, m.aId), bName = kind === 'tr' ? trNames(bIds) : teamName(t, m.bId);
+  const aName = kind === 'tr' ? trTeam(m, 'A') : teamName(t, m.aId), bName = kind === 'tr' ? trTeam(m, 'B') : teamName(t, m.bId);
   const sp = sportOf(kind === 'tr' ? m.sport : t.sport), bad = kind === 'tr' ? m.sport === 'badminton' : usesPoints(t);
   const target = tgt(m, t), mn = mins(m, t), ev = m.events || [], done = m.status === 'completed', cnt = playerCounts(ev);
   const result = !done ? '' : m.winner === 'D' ? 'Match drawn' : `${m.winner === 'A' ? aName : bName} won`;
@@ -469,7 +478,7 @@ function viewMatchDetail(kind, id) {
   const prow = (pid, tag) => { const c = cnt[pid] || { won: 0, err: 0 }; return `<tr><td class="l">${av(pById(pid), 'av-s')}${esc(pName(pid))}</td><td>${tag}</td><td class="pts">${c.won}</td><td>${c.err}</td></tr>`; };
   return `<a class="backlink" href="${kind === 'tr' ? '#/training' : '#/t/' + m.tid}">← ${kind === 'tr' ? 'Training' : esc(t.name)}</a>
     <div class="card match ${m.status}"><div class="bar"><span class="sub">${sp.icon} ${esc(sp.name)} · ${kind === 'tr' ? '<span class="tag">TRAINING</span>' : esc(t.name) + (m.round ? ' · ' + esc(m.round) : '')}</span><span class="badge ${m.status}">${m.status === 'live' ? '● LIVE' : m.status}</span></div>
-      <div class="scoreline"><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${esc(aName)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${esc(bName)}</div></div>
+      <div class="scoreline"><div class="side ${done && m.winner === 'A' ? 'win' : ''}">${bad ? dotFor(m, 'A') : ''}${esc(aName)}</div><div class="sc">${m.aScore ?? 0} – ${m.bScore ?? 0}</div><div class="side r ${done && m.winner === 'B' ? 'win' : ''}">${bad ? dotFor(m, 'B') : ''}${esc(bName)}</div></div>
       ${result ? `<div class="detail"><b>${esc(result)}</b></div>` : ''}
       ${m.status === 'live' && bad && mn && m.startedAt ? `<div class="detail">${timerHtml(m, mn)}</div>` : ''}</div>
     <h2>Match info</h2><div class="card"><table class="kv">${info.map(([k, v]) => `<tr><td class="l">${k}</td><td>${v}</td></tr>`).join('')}</table></div>
@@ -501,6 +510,23 @@ function viewTraining() {
   return `${head}${tabs}${chips}${body}`;
 }
 
+// Har toss ek dum random: phone ka secure random generator, na chale to Math.random
+const coinBit = () => { try { return crypto.getRandomValues(new Uint8Array(1))[0] & 1; } catch (e) { return Math.random() < 0.5 ? 1 : 0; } };
+const TOSS = { call: null, result: null, flipping: false, history: [] };
+function viewToss() {
+  const T = TOSS;
+  const face = T.flipping ? '?' : T.result === 'HEAD' ? '♛<br>HEAD' : T.result === 'TAIL' ? 'TAIL' : 'TOSS';
+  const msg = (!T.flipping && T.result) ? (T.call ? (T.call === T.result ? `Aapne <b>${T.call}</b> bola, toss <b>aap jeete 🎉</b>` : `Aapne <b>${T.call}</b> bola, toss <b>haar gaye</b>`) : `Result: <b>${T.result}</b>`) : '';
+  const pick = [['HEAD', 'Head'], ['TAIL', 'Tail']].map(([k, l]) => `<button type="button" class="${T.call === k ? 'on' : ''}" data-act="tosscall" data-id="${k}">${l}</button>`).join('');
+  return `<h2 style="margin-top:14px">🪙 Toss</h2>
+    <p class="note">Pehle Head ya Tail bolo, phir coin ghumao. Toss jeetne wala pehli serve ya side chunega.</p>
+    <div class="seg">${pick}</div>
+    <div class="coinwrap"><div class="coin ${T.flipping ? 'flip' : ''}">${face}</div></div>
+    ${msg ? `<div class="card tossres">${msg}</div>` : ''}
+    <div class="row" style="justify-content:center"><button class="gold" data-act="tossflip" ${T.flipping ? 'disabled' : ''}>🪙 Flip coin</button></div>
+    ${T.history.length ? `<h2>Last tosses</h2><div class="card">${T.history.map(h => `<div class="tlr"><span class="tlt">${h.result}${h.call ? ` · bola ${h.call}` : ''}</span><b>${h.call ? (h.call === h.result ? 'Jeete' : 'Haare') : ''}</b></div>`).join('')}</div>` : ''}`;
+}
+
 function viewAdmin() {
   if (S.admin) return `<div class="card gold" style="margin-top:14px"><h3>Admin Mode ON</h3><p class="note">${esc(S.user?.email || '')}<br>You can manage tournaments, training, players, scores and history.</p><button data-act="logout">Logout</button></div>
     <h2>Admin Tools</h2>
@@ -517,7 +543,7 @@ function render() {
   if (document.querySelector('#modal:not(.hidden)') && document.activeElement?.closest?.('#modal')) return; // modal khula ho to re-render mat karo
   const keep = window.scrollY;
   $app.innerHTML = page === 't' ? viewTournament(id) : page === 's' ? (sub === 'p' ? viewProfile(sid, id) : viewSport(id)) : page === 'p' ? viewProfile(id) : page === 'm' ? viewMatchDetail('t', id) : page === 'tr' ? viewMatchDetail('tr', id) : page === 'players' ? viewPlayers()
-    : (page === 'tournaments' || page === 'history') ? viewTournaments() : page === 'training' ? viewTraining() : page === 'admin' ? viewAdmin() : viewHome();
+    : (page === 'tournaments' || page === 'history') ? viewTournaments() : page === 'training' ? viewTraining() : page === 'toss' ? viewToss() : page === 'admin' ? viewAdmin() : viewHome();
   window.scrollTo(0, keep);
 }
 window.addEventListener('hashchange', () => { S.tab = 'matches'; S.sportTab = 'tours'; render(); window.scrollTo(0, 0); });
@@ -592,8 +618,8 @@ function formTraining() {
     <label>Date</label><input name="date" type="date" required value="${ymd(new Date())}">
     <label>Venue (optional)</label><input name="venue" placeholder="e.g. Main Court">
     <div class="f-bad ${sports()[0]?.id === 'badminton' ? '' : 'hidden'}">${formatFields(POINTS_TO_WIN, 0)}</div>
-    <label>Team A players</label>${pk('a')}
-    <label>Team B players</label>${pk('b')}
+    <label>Team A players</label>${pk('a')}<input name="aName" placeholder="Team A name (2 players ho to zaroori)">
+    <label>Team B players</label>${pk('b')}<input name="bName" placeholder="Team B name (2 players ho to zaroori)">
     <div class="row"><button class="gold">Create</button>${cancelBtn}</div></form>`);
 }
 
@@ -655,6 +681,23 @@ document.addEventListener('click', async e => {
     switch (act) {
       case 'closeModal': closeModal(); break;
       case 'setval': { const inp = el.closest('form')?.querySelector(`[name="${el.dataset.field}"]`); if (inp) inp.value = el.dataset.v; break; }
+      case 'tosscall': TOSS.call = TOSS.call === id ? null : id; render(); break;
+      case 'tossflip': {
+        if (TOSS.flipping) return;
+        TOSS.flipping = true; TOSS.result = null; render();
+        setTimeout(() => {
+          TOSS.result = coinBit() ? 'HEAD' : 'TAIL';
+          TOSS.flipping = false;
+          TOSS.history = [{ call: TOSS.call, result: TOSS.result }, ...TOSS.history].slice(0, 5);
+          render();
+        }, 1200);
+        break;
+      }
+      case 'setserve': {
+        const m = el.dataset.col === 'matches' ? matchById(id) : trById(id);
+        if ((m?.events || []).length) return toast('Match shuru ho chuka hai', true);
+        await updateDoc(doc(db, el.dataset.col, id), { firstServer: el.dataset.side }); break;
+      }
       case 'endmatch': {
         const col = el.dataset.col, m = col === 'matches' ? matchById(id) : trById(id), sc = scoreOf(m?.events || []);
         if (!(m?.events || []).length) return toast('Pehle kam se kam ek point daliye', true);
@@ -728,10 +771,12 @@ document.addEventListener('click', async e => {
       }
       case 'wznext':
         if (W.teams[W.i].players.length !== W.teams[W.i].size) return toast('Team ke players poore chuniye', true);
+        if (W.teams[W.i].size === 2 && !W.teams[W.i].name.trim()) return toast('2 players ki team ka naam likhiye', true);
         W.i++; renderWizard(); break;
       case 'wzback': W.i--; renderWizard(); break;
       case 'wzcreate': {
         if (!W.teams.every(x => x.players.length === x.size)) return toast('Every team needs its players', true);
+        if (W.teams.some(x => x.size === 2 && !x.name.trim())) return toast('2 players ki team ka naam likhiye', true);
         const teams = W.teams.map(x => {
           const players = x.players.map(pName).join(' + ');
           return { id: uid(), name: x.name.trim() || players, players, playerIds: [...x.players] };
@@ -955,8 +1000,10 @@ document.addEventListener('submit', async e => {
         const fd = new FormData(f), aIds = fd.getAll('a'), bIds = fd.getAll('b');
         if (!aIds.length || !bIds.length) return toast('Dono teams me kam se kam 1 player chuniye', true);
         if (aIds.some(x => bIds.includes(x))) return toast('Ek player dono teams me nahi ho sakta', true);
+        if (aIds.length > 1 && !(v.aName || '').trim()) return toast('Team A me 2 players hain, team ka naam likhiye', true);
+        if (bIds.length > 1 && !(v.bName || '').trim()) return toast('Team B me 2 players hain, team ka naam likhiye', true);
         const isBad = v.sport === 'badminton';
-        await addDoc(collection(db, 'trainingMatches'), { sport: v.sport, date: v.date, venue: (v.venue || '').trim(), aIds, bIds, aScore: 0, bScore: 0, events: [], status: 'scheduled', winner: '', created: Date.now(),
+        await addDoc(collection(db, 'trainingMatches'), { sport: v.sport, date: v.date, venue: (v.venue || '').trim(), aIds, bIds, aName: aIds.length > 1 ? v.aName.trim() : '', bName: bIds.length > 1 ? v.bName.trim() : '', aScore: 0, bScore: 0, events: [], status: 'scheduled', winner: '', created: Date.now(),
           ...(isBad ? { target: clampN(v.target, 1, 50, POINTS_TO_WIN), minutes: v.minutes ? clampN(v.minutes, 1, 30, 0) : 0 } : {}) });
         closeModal(); toast('Training match created'); break;
       }
