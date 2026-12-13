@@ -38,7 +38,7 @@ export function playerStats(pid, matches, tours) {
     if (!side) continue;
     const r = rows[m.tid] || (rows[m.tid] = { tid: m.tid, name: t.name, m: 0, w: 0, l: 0, pts: 0, won: 0, err: 0 });
     r.m++; tot.m++;
-    if (m.winner === side) { r.w++; tot.w++; } else { r.l++; tot.l++; }
+    if (m.winner === side) { r.w++; tot.w++; } else if (m.winner === 'A' || m.winner === 'B') { r.l++; tot.l++; }
     for (const e of m.events) {
       if (e.pid !== pid) continue;
       r.pts++; tot.pts++;
@@ -68,4 +68,33 @@ export function trainingStats(matches) {
     }
   }
   return Object.values(rows);
+}
+
+// Live match me kaun aage hai: lead kitni baar jeeta / haara / sabse bada lead
+export function leadStats(events = []) {
+  let A = 0, B = 0, leader = null;
+  const s = { wonA: 0, wonB: 0, lostA: 0, lostB: 0, maxA: 0, maxB: 0 };
+  for (const e of events) {
+    if (e.side === 'A') A++; else B++;
+    const now = A > B ? 'A' : B > A ? 'B' : null;
+    if (now !== leader) {
+      if (leader) s['lost' + leader]++;
+      if (now) s['won' + now]++;
+      leader = now;
+    }
+    s.maxA = Math.max(s.maxA, A - B);
+    s.maxB = Math.max(s.maxB, B - A);
+  }
+  return { ...s, A, B, leader, diff: Math.abs(A - B) };
+}
+
+// Har khiladi ke is match me points (won) aur errors (fouls)
+export function playerCounts(events = []) {
+  const c = {};
+  for (const e of events) {
+    if (!e.pid) continue;
+    const r = c[e.pid] || (c[e.pid] = { won: 0, err: 0 });
+    if (e.kind === 'won') r.won++; else r.err++;
+  }
+  return c;
 }

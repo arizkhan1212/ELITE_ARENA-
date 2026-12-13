@@ -183,3 +183,26 @@ textarea{min-height:110px}
 .mini b{white-space:nowrap}
 .chk input{width:auto}
 .tag{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.08em;color:var(--green2);background:var(--green3);border-radius:6px;padding:3px 7px}
+
+/* ---- v3: timer, lead panel, match detail ---- */
+.timer{font-weight:700;color:var(--green2)}
+.timer.up{color:var(--red)}
+.detail.lead{color:var(--green2);font-weight:700}
+.cnt{margin-left:8px;font-size:11px;font-weight:700;color:var(--green2);background:var(--green3);border-radius:6px;padding:2px 6px;white-space:nowrap}
+.lp{border:1px dashed #BFE3CF;border-radius:12px;padding:10px;margin:10px 0 4px;background:#fff}
+.lp .lph{font-size:14px;margin-bottom:6px}
+.lp table{font-size:12px}
+.lp th,.lp td{padding:6px 4px}
+.tapnote{text-align:center;color:var(--green);font-weight:700;font-size:12px;padding-top:8px;cursor:pointer}
+[data-go]{cursor:pointer}
+.kv td{text-align:right;font-size:14px}
+.kv td.l{text-align:left;color:var(--mute);font-size:13px}
+.tl{max-height:320px;overflow:auto;padding:6px 12px}
+.tlr{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.tlr:last-child{border-bottom:0}
+.tln{width:24px;color:var(--mute);font-size:11px}
+.tlt{flex:1}
+.fd.f-d{background:#9AA5A0;color:#fff}
+.plink{color:var(--text);font-weight:600}
+.stt{font-size:13px}
+.stt th,.stt td{padding:9px 3px}
